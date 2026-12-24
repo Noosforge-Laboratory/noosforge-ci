@@ -1,6 +1,6 @@
 """ONE small real-Docker smoke run (not part of the normal test run).
 
-    flock /home/nhut-nguyen/.cache/tmp/noospire-heavy.lock python3 tests/smoke_docker.py [IMAGE]
+    flock ~/.cache/tmp/noospire-heavy.lock python3 tests/smoke_docker.py [IMAGE]
 
 Runs an `echo` job in an alpine container with --network none and a 256m limit, through the real Sandbox and job
 runner, and checks that the container is gone afterwards. It refuses to run when less than 1200 MiB are available.
@@ -20,7 +20,7 @@ from noosforge_ci.sandbox import Sandbox, LABEL            # noqa: E402
 
 
 def main():
-    host = Host(memory="256m", cpus="1", tmpdir=os.environ.get("TMPDIR", "/home/nhut-nguyen/.cache/tmp"))
+    host = Host(memory="256m", cpus="1", tmpdir=os.environ.get("TMPDIR", os.path.expanduser("~/.cache/tmp")))
     avail = host.mem_avail_mb()
     if avail is None or avail < host.mem_need_mb:
         print(f"refusing: only {avail} MiB available (need {host.mem_need_mb})"); return 3
