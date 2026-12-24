@@ -32,6 +32,7 @@ class JobCtx:
     src: object
     sha: str
     pins_dir: Path | None = None
+    base_ref: str | None = None      # the default branch: a file that exists there but not at the head is an error
 
 
 def spec_of_release(r: ReleaseSpec) -> JobSpec:
@@ -51,6 +52,8 @@ def _mounts(step: Step, ctx: JobCtx):
 
 def run_job(sb: Sandbox, spec: JobSpec, ctx: JobCtx, log):
     if spec.if_exists and not ctx.src.exists(ctx.sha, spec.if_exists):
+        if ctx.base_ref and ctx.src.exists(ctx.base_ref, spec.if_exists):
+            return "failure", f"required file missing: {spec.if_exists}"      # deleted by this change: not a skipped pass
         return "success", spec.if_exists_text
     if spec.pins_from:
         try:

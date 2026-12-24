@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .util import now, proc_start
 
-DEFAULTS = {"checked": {}, "attempts": {}, "running": {}, "queued": [], "checkruns": {}, "comments": {}, "last_release": {}}
+DEFAULTS = {"checked": {}, "attempts": {}, "running": {}, "queued": [], "checkruns": {}, "comments": {}, "last_release": {}, "last_main": ""}
 
 
 def _fresh():
@@ -54,6 +54,8 @@ class State:
         with self.txn():
             self.data["checked"][sha] = {"kind": kind, "at": now(), "results": results, **(extra or {})}
             self.data["attempts"].pop(sha, None)
+            if kind == "main" and results and not any(r[0] == "error" for r in results.values()):
+                self.data["last_main"] = sha           # the base for the next main range (docs-only decisions)
             for k in [k for k in self.data["checkruns"] if k.startswith(sha + "|")]:
                 self.data["checkruns"].pop(k, None)
 

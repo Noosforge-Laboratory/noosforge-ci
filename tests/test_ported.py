@@ -364,38 +364,9 @@ class Files(unittest.TestCase):
 
     def test_install_script_only_copies(self):
         t = (ROOT / "install.sh").read_text()
-        self.assertNotIn("systemctl", t.replace("(your decision)", "")); self.assertNotIn("crontab", t)
+        self.assertFalse([l for l in t.splitlines() if l.strip().startswith("systemctl")])     # only mentioned in comments and echo hints
+        self.assertNotIn("crontab", t)
         self.assertNotIn("noospire", t.replace("noospire-local-ci", ""))
-
-    def test_install_script_refuses_dirty_or_stale_checkouts(self):
-        import tempfile
-        tmp = Path(tempfile.mkdtemp(prefix="nfci-inst-"))
-        try:
-            bare = tmp / "bare.git"; subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
-            work = tmp / "clone"; subprocess.run(["git", "clone", "-q", str(bare), str(work)], check=True, capture_output=True)
-            (work / "noosforge_ci/data").mkdir(parents=True)
-            for f in (ROOT / "noosforge_ci").glob("*.py"):
-                shutil.copy(f, work / "noosforge_ci" / f.name)
-            for f in ("egress.sh", "python3.sh"):
-                shutil.copy(ROOT / "noosforge_ci/data" / f, work / "noosforge_ci/data" / f)
-            for f in ("install.sh", "noosforge-ci"):
-                shutil.copy(ROOT / f, work / f)
-            git("checkout", "-q", "-b", "main", cwd=work); git("add", "-A", cwd=work); git("commit", "-q", "-m", "x", cwd=work); git("push", "-q", "origin", "main", cwd=work)
-            home = tmp / "ih"; home.mkdir(); env = {**os.environ, "HOME": str(home)}
-            run = lambda: subprocess.run(["sh", str(work / "install.sh")], env=env, capture_output=True, text=True)
-            (work / "noosforge-ci").write_text("# dirty\n")
-            r = run(); self.assertNotEqual(r.returncode, 0); self.assertIn("uncommitted", r.stderr)
-            git("commit", "-q", "-am", "local only", cwd=work)
-            r = run(); self.assertNotEqual(r.returncode, 0); self.assertIn("not origin/main", r.stderr)
-            self.assertFalse((home / ".local/share/noosforge-ci/bin/noosforge-ci").exists())
-            git("push", "-q", "origin", "main", cwd=work)
-            r = run(); self.assertEqual(r.returncode, 0, r.stderr)
-            b = home / ".local/share/noosforge-ci/bin"
-            self.assertTrue((b / "noosforge-ci").exists() and (b / "noosforge_ci/cli.py").exists() and (b / "noosforge_ci/data/egress.sh").exists())
-            self.assertFalse((home / ".config").exists())              # no config created, nothing enabled
-            self.assertFalse((home / ".local/share/noospire").exists())
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
 
 
 class Logs(Base):

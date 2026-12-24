@@ -25,6 +25,14 @@ WRITE_PERMS = ("admin", "maintain", "write")
 TRUSTED_ASSOCIATIONS = ("OWNER", "MEMBER")
 
 
+class Unknown(RuntimeError):
+    """A GitHub lookup failed: the answer is not known (retry next poll; never trusted, never a refusal)."""
+
+
+KNOWN_PERMS = ("admin", "maintain", "write", "triage", "read", "none")
+PERM_TTL = 300
+
+
 def host_env(cfg: Host):
     env = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME", "XDG_CONFIG_HOME", "USER", "LANG", "GH_CONFIG_DIR", "GH_HOST")}
     env["TMPDIR"] = cfg.tmpdir
@@ -52,10 +60,29 @@ class GitHub:
         return self.api(f"repos/{self.repo.name}/pulls/{number}", "--jq", ".head.sha").strip()
 
     def permission(self, login):
+        """Collaborator permission. Any failure (gh exit, rate limit, 5xx, unparsable reply) raises Unknown:
+        the caller must treat that as 'not known', never as trusted and never as refused."""
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*(\[bot\])?", login or ""):
             return "none"
-        r = self.api(f"repos/{self.repo.name}/collaborators/{login}/permission", "--jq", ".permission", check=False)
-        return (r or "").strip() or "none"
+        try:
+            r = self.api(f"repos/{self.repo.name}/collaborators/{login}/permission", "--jq", ".permission").strip()
+        except Exception as e:
+            raise Unknown(f"permission lookup for {login} failed: {trim(R.redact(str(e)), 120)}")
+        if r not in KNOWN_PERMS:
+            raise Unknown(f"permission lookup for {login} gave an unparsable reply")
+        return r
+
+    def pr_info(self, number):
+        """Fresh view of one PR for the re-check before a job runs. Raises Unknown on any API problem."""
+        try:
+            out = self.api(f"repos/{self.repo.name}/pulls/{int(number)}", "--jq",
+                           '{state: .state, sha: .head.sha, repo: .head.repo.full_name, base: .base.repo.full_name, assoc: .author_association, login: .user.login}')
+            info = json.loads(out)
+        except Exception as e:
+            raise Unknown(f"cannot re-read PR #{number}: {trim(R.redact(str(e)), 120)}")
+        if not isinstance(info, dict) or "sha" not in info:
+            raise Unknown(f"cannot re-read PR #{number}: unparsable reply")
+        return info
 
     def whoami(self):
         return self.api("user", "--jq", ".login").strip()
@@ -85,8 +112,11 @@ class GitHub:
 
 # ------------------------------------------------------------------ trust
 
-def trusted(gh, repo: RepoCfg, pr: dict, cache: dict | None = None) -> tuple[bool, str]:
-    """Only branches of this very repository, by an author with write access. Fork PRs are never run."""
+def trusted(gh, repo: RepoCfg, pr: dict, cache: dict | None = None, clock=time.monotonic, fresh=False):
+    """(ok, why). ok is True, False, or None when a lookup failed (unknown: skip, post nothing, retry later).
+    Only branches of this very repository, by an author with write access. Fork PRs are never run.
+    A collaborator's permission is cached for at most PERM_TTL seconds, errors are never cached, and fresh=True
+    skips the cache."""
     head = (pr.get("repo") or "")
     if head.lower() != repo.name.lower():
         return False, "fork or unknown head repository"
@@ -95,11 +125,19 @@ def trusted(gh, repo: RepoCfg, pr: dict, cache: dict | None = None) -> tuple[boo
         return True, ""
     if assoc == "COLLABORATOR":
         cache = cache if cache is not None else {}
-        if login not in cache:
-            cache[login] = gh.permission(login)
-        if cache[login] in WRITE_PERMS:
+        hit = cache.get(login)
+        if fresh or not hit or clock() - hit[1] >= PERM_TTL:
+            try:
+                perm = gh.permission(login)
+            except Unknown as e:
+                cache.pop(login, None)
+                return None, str(e)
+            cache[login] = (perm, clock())
+        else:
+            perm = hit[0]
+        if perm in WRITE_PERMS:
             return True, ""
-        return False, f"collaborator without write access ({cache[login]})"
+        return False, f"collaborator without write access ({perm})"
     return False, f"author association {assoc or 'unknown'} has no write access"
 
 

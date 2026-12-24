@@ -119,7 +119,7 @@ def skip_by_paths(files, paths_ignore) -> bool:
 
 
 def job_selected(files, job: JobSpec) -> bool:
-    if not job.paths:
+    if not job.paths or "." in files:
         return True
     return any(match_any(f, job.paths) for f in files)
 

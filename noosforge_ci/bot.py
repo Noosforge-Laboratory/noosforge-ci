@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from .config import ConfigError, Host, RepoCfg
-from .github import GitHub, StatusReporter, AppReporter, AppAuth, trusted, summary_body
+from .github import GitHub, StatusReporter, AppReporter, AppAuth, Unknown, trusted, summary_body
 from .jobfile import JOBFILE, JobSet, parse_jobfile, skip_by_paths, job_selected, change_note
 from .profiles import profile as builtin_profile
 from .release import build_plan, list_artifacts, plan_status, write_plan
@@ -20,10 +20,15 @@ from .runner import JobCtx, run_job, spec_of_release
 from .sandbox import Deferred, InfraError, Sandbox
 from .source import Source, BASE_REF
 from .state import State
+from .redact import redact
 from .util import CappedLog, now, remove_tree, trim
 
 MAX_ATTEMPTS = 3
 DOCS_TEXT = "docs-only change, checks skipped"
+
+
+class Dropped(Exception):
+    """The PR changed between queueing and running (closed, moved, renamed, author downgraded): run nothing, post nothing."""
 
 
 class Locks:
@@ -55,6 +60,7 @@ class RepoBot:
         self.locks = Locks(host)
         self.sandbox = None
         self.perm_cache: dict = {}
+        self.clock = time.monotonic          # tests inject a fake clock for the permission-cache TTL
         if host.app:
             self.reporter = AppReporter(auth or AppAuth(host.app), self.gh, repo, self.state)
         else:
@@ -93,10 +99,36 @@ class RepoBot:
 
     # ---------------------------------------------------------------- discovery
     def trusted(self, pr):
-        ok, why = trusted(self.gh, self.repo, pr, self.perm_cache)
-        if not ok:
+        ok, why = trusted(self.gh, self.repo, pr, self.perm_cache, self.clock)
+        if ok is None:       # unknown (API error): skip this cycle, post nothing, retry on the next poll
+            self.out(f"  PR #{pr.get('number')}: trust unknown, will retry next poll: {redact(why)}")
+        elif not ok:
             self.out(f"  skipping PR #{pr.get('number')}: {why}")
         return ok
+
+    def recheck(self, sha, kind, log):
+        """Right before a PR's code is checked out (after any lock or memory wait): look at the PR again, with no cache."""
+        if not kind.startswith("pr-"):
+            return
+        n = int(kind[3:])
+        try:
+            info = self.gh.pr_info(n)
+        except Unknown as e:
+            raise Deferred(f"cannot re-check PR #{n}: {redact(str(e))}")
+        if info.get("state") != "open":
+            raise Dropped(f"PR #{n} is no longer open")
+        if info.get("sha") != sha:
+            raise Dropped(f"PR #{n} head moved ({str(info.get('sha'))[:8]}); the next poll queues it")
+        want = self.repo.name.lower()
+        if (info.get("repo") or "").lower() != want or (info.get("base") or "").lower() != want:
+            raise Dropped(f"PR #{n} head repository is no longer {self.repo.name}")
+        ok, why = trusted(self.gh, self.repo, {"repo": info.get("repo"), "assoc": info.get("assoc"), "login": info.get("login")},
+                          self.perm_cache, self.clock, fresh=True)
+        if ok is None:
+            raise Deferred(f"cannot re-check PR #{n}: {redact(why)}")
+        if not ok:
+            raise Dropped(f"PR #{n} is no longer trusted: {why}")
+        log(f"re-checked PR #{n}: still open, same head, same repository, author still trusted")
 
     def discover(self):
         """[(sha, kind)] of unchecked heads: open PRs of this repo by trusted authors, and the default branch."""
@@ -188,7 +220,7 @@ class RepoBot:
                 log("no jobs defined (no .noosforge-ci.toml on the default branch and no profile)")
                 self.finish(sha, kind, {}, t0)
                 return {}
-            files = self.src.changed_files(sha, kind)
+            files = self.src.changed_files(sha, kind, last_main=self.state.data.get("last_main") or None)
             log(f"changed files: {len(files)}")
             do_release = bool(js.release) and kind == "main"
             contexts = [self.ctx(j.name) for j in js.jobs] + ([self.ctx("release")] if do_release else [])
@@ -222,14 +254,15 @@ class RepoBot:
                 return results
             self.check_disk()
             note = change_note(files, kind, js.notes)
-            for j in todo:
-                self.report(sha, self.ctx(j.name), "pending", note + "running on the local CI bot", job=j.name)
-            if rel_todo:
-                self.report(sha, self.ctx("release"), "pending", note + "building the release plan", job="release")
             lock = self.locks.acquire()
             log(f"lock acquired after {time.time() - t0:.0f}s")
             self.wait_for_memory(log)
             self.check_disk()
+            self.recheck(sha, kind, log)          # fresh look at the PR, immediately before its code is checked out
+            for j in todo:
+                self.report(sha, self.ctx(j.name), "pending", note + "running on the local CI bot", job=j.name)
+            if rel_todo:
+                self.report(sha, self.ctx("release"), "pending", note + "building the release plan", job="release")
             wt = self.src.add_worktree(sha)
             Path(host.tmpdir).mkdir(parents=True, exist_ok=True)
             pins_dir = Path(tempfile.mkdtemp(prefix="nfci-pins-", dir=host.tmpdir))
@@ -238,7 +271,7 @@ class RepoBot:
             sb.work = wt
             sb.deadline = time.time() + host.job_timeout
             sb.cleanup_stale()
-            jctx = JobCtx(self.src, sha, pins_dir)
+            jctx = JobCtx(self.src, sha, pins_dir, BASE_REF)
             try:
                 for j in todo:
                     t1 = time.time(); sb.peak = 0.0
@@ -261,19 +294,26 @@ class RepoBot:
             self.finish(sha, kind, results, t0)
             self.after_results(kind, sha, results)
             return results
+        except Dropped as e:
+            msg = redact(str(e))
+            log(f"DROPPED: {msg}")
+            self.out(f"job {sha[:8]}: dropped: {msg}")
+            return None
         except Deferred as e:
-            log(f"DEFERRED: {e}")
-            self.out(f"job {sha[:8]}: deferred: {e}")
+            msg = redact(str(e))
+            log(f"DEFERRED: {msg}")
+            self.out(f"job {sha[:8]}: deferred: {msg}")
             return None
         except Exception as e:      # InfraError, a git/docker failure, anything else: one failed attempt, never a stuck queue
-            log(f"INFRA ERROR: {type(e).__name__}: {e}")
+            msg = redact(str(e))
+            log(f"INFRA ERROR: {type(e).__name__}: {msg}")
             n = 0 if self.dry else self.state.bump(sha)
-            self.out(f"job {sha[:8]}: infrastructure error: {e}")
+            self.out(f"job {sha[:8]}: infrastructure error: {msg}")
             if n >= MAX_ATTEMPTS or self.dry:
                 for c in contexts or [self.ctx("ci")]:
-                    self.report(sha, c, "error", f"local CI could not run: {e}", job=c.split("/", 1)[1])
+                    self.report(sha, c, "error", f"local CI could not run: {msg}", job=c.split("/", 1)[1])
                 if not self.dry:
-                    self.state.record(sha, kind, {c: ("error", str(e)) for c in contexts or [self.ctx("ci")]})
+                    self.state.record(sha, kind, {c: ("error", msg) for c in contexts or [self.ctx("ci")]})
             return None
         finally:
             self.sandbox = None
@@ -295,9 +335,9 @@ class RepoBot:
             sb.cleanup_stale()
         base = self.release_base(base)
         changed = self.src.changed_files(sha, "main", base=base) if base else self.src.changed_files(sha, "main")
-        artifacts = list_artifacts(wt, spec.workdir, spec.artifacts) if state == "success" else []
+        artifacts, art_err = list_artifacts(wt, spec.workdir, spec.artifacts) if state == "success" else ([], None)
         plan = build_plan(repo=self.repo.name, sha=sha, base=base, spec=spec, changed=changed, tree=self.src.list_files(sha),
-                          build_state=state, build_desc=desc, artifacts=artifacts)
+                          build_state=state, build_desc=desc, artifacts=artifacts, artifacts_error=art_err)
         pstate, pdesc = plan_status(plan)
         secs = time.time() - t1
         pdesc = f"{pdesc}"

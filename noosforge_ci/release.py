@@ -21,13 +21,21 @@ SKIP_DIRS = {".git", "node_modules", ".ci-pydeps"}
 
 
 def list_artifacts(worktree: Path, workdir: str, globs):
-    root = worktree if workdir == "." else worktree / workdir
+    """(artifacts, error). The artifact root must be a real directory inside the worktree: a symlinked root, or one
+    that resolves outside it, is refused (PR code could otherwise make the bot hash and list host files)."""
     out = []
-    if not globs or not root.is_dir():
-        return out
+    if not globs:
+        return out, None
+    root = worktree if workdir == "." else worktree / workdir
+    if os.path.islink(root) or any(os.path.islink(p) for p in _parents_inside(root, worktree)):
+        return [], "artifact root is a symlink: refused"
+    if not root.is_dir():
+        return out, None
+    if not Path(os.path.realpath(root)).is_relative_to(Path(os.path.realpath(worktree))):
+        return [], "artifact root resolves outside the work tree: refused"
     rx = [glob_re(g) for g in globs]
     for dp, dns, fns in os.walk(root, followlinks=False):
-        dns[:] = [d for d in dns if d not in SKIP_DIRS]
+        dns[:] = [d for d in dns if d not in SKIP_DIRS and not os.path.islink(os.path.join(dp, d))]
         for fn in fns:
             p = Path(dp) / fn
             rel = p.relative_to(root).as_posix()
@@ -42,18 +50,30 @@ def list_artifacts(worktree: Path, workdir: str, globs):
             entry = {"path": rel, "bytes": st.st_size}
             if st.st_size <= MAX_HASH_BYTES:
                 h = hashlib.sha256()
-                with open(p, "rb") as f:
+                try:
+                    fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+                except OSError:
+                    continue
+                with os.fdopen(fd, "rb") as f:
                     for chunk in iter(lambda: f.read(1 << 20), b""):
                         h.update(chunk)
                 entry["sha256"] = h.hexdigest()
             out.append(entry)
             if len(out) >= MAX_ARTIFACTS:
-                return sorted(out, key=lambda e: e["path"])
-    return sorted(out, key=lambda e: e["path"])
+                return sorted(out, key=lambda e: e["path"]), None
+    return sorted(out, key=lambda e: e["path"]), None
+
+
+def _parents_inside(root: Path, worktree: Path):
+    p = root
+    while p != worktree and worktree in p.parents:
+        yield p
+        p = p.parent
 
 
 def build_plan(*, repo: str, sha: str, base: str | None, spec: ReleaseSpec, changed: list, tree: list,
-               build_state: str, build_desc: str, artifacts: list, date: str | None = None) -> dict:
+               build_state: str, build_desc: str, artifacts: list, date: str | None = None,
+               artifacts_error: str | None = None) -> dict:
     date = date or time.strftime("%Y-%m-%d")
     parts = {}
     for name, globs in spec.parts.items():
@@ -71,7 +91,7 @@ def build_plan(*, repo: str, sha: str, base: str | None, spec: ReleaseSpec, chan
         "repo": repo, "sha": sha, "base": base, "generated_at": now(),
         "build": {"state": build_state, "description": build_desc},
         "parts": parts, "changed_parts": changed_parts, "migrations": mig,
-        "rollback_names": rollback, "artifacts": artifacts,
+        "rollback_names": rollback, "artifacts": artifacts, "artifacts_error": artifacts_error,
         "deploys_nothing": True,
         "note": "This is a plan only. noosforge-ci never deploys; production deploys are manual and need the owner's approval.",
     }
@@ -81,6 +101,8 @@ def plan_status(plan: dict):
     """(state, description) for the `<prefix>/release` status."""
     if plan["build"]["state"] != "success":
         return "failure", f"release build failed: {plan['build']['description']}"
+    if plan.get("artifacts_error"):
+        return "failure", f"release plan: {plan['artifacts_error']}"
     cp = plan["changed_parts"]
     mig = len(plan["migrations"]["new"])
     what = (", ".join(cp) + " changed") if cp else "no deployable change"

@@ -32,6 +32,8 @@ def run_git(cfg: Host, repo: RepoCfg | None, args, *, git_dir=None, fetch=False,
     flags = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
              "-c", f"protocol.file.allow={'always' if local else 'never'}",
              "-c", "core.attributesFile=/dev/null", "-c", "credential.helper="]
+    if fetch:
+        flags += ["-c", "transfer.fsckObjects=true"]        # reject malformed objects from the remote
     if fetch and not local:
         flags += ["-c", f"credential.helper={cfg.git_helper}"]
     argv = [cfg.git, *flags, *(["--git-dir", str(git_dir)] if git_dir else []), *args]
@@ -63,12 +65,35 @@ class Source:
     def has_ref(self, ref):
         return self.git("rev-parse", "-q", "--verify", ref, check=False).returncode == 0
 
-    def changed_files(self, sha, kind, base=None):
+    MAX_RANGE_COMMITS = 300
+
+    def is_ancestor(self, a, b):
+        return self.git("merge-base", "--is-ancestor", a, b, check=False).returncode == 0
+
+    def range_files(self, base, sha):
+        """Union of the files touched by every commit in base..sha (so the range is docs-only only if each commit is).
+        Returns None when the range is too long to walk."""
+        revs = self.git("rev-list", "--max-count", str(self.MAX_RANGE_COMMITS + 1), f"{base}..{sha}").stdout.split()
+        if len(revs) > self.MAX_RANGE_COMMITS:
+            return None
+        files = set()
+        for r in revs:
+            out = self.git("diff-tree", "--no-commit-id", "--no-renames", "--name-only", "-r", "-m", "-z", r, check=False).stdout
+            files.update(f for f in out.split("\0") if f)
+        return sorted(files)
+
+    def changed_files(self, sha, kind, base=None, last_main=None):
         """Every path touched; --no-renames so both sides of a rename and every deletion count."""
         if base:
             r = self.git("diff", "--no-renames", "--name-only", "-z", f"{base}", sha, check=False)
             if r.returncode == 0:
                 return [f for f in r.stdout.split("\0") if f]
+        if kind == "main" and last_main and last_main != sha and self.has(last_main) and self.is_ancestor(last_main, sha):
+            files = self.range_files(last_main, sha)
+            if files is not None:
+                return files
+            r = self.git("diff", "--no-renames", "--name-only", "-z", last_main, sha)
+            return [f for f in r.stdout.split("\0") if f] + ["."]     # "." matches no ignore pattern: run everything
         if kind.startswith("pr-") and self.has_ref(BASE_REF):
             r = self.git("diff", "--no-renames", "--name-only", "-z", f"{BASE_REF}...{sha}")
         else:

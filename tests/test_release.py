@@ -120,6 +120,10 @@ class Release(Base):
         for f in Path(noosforge_ci.__file__).parent.glob("*.py"):
             if f.name == "jobfile.py":                    # holds the deny-list that REFUSES such commands
                 continue
+            if f.name == "guard.py":                      # one read-only probe: `systemctl --user is-active --quiet <old unit>`
+                t = f.read_text()
+                self.assertEqual(t.count("systemctl"), 1); self.assertIn('"is-active"', t)
+                continue
             self.assertFalse(words.search(f.read_text()), f.name)
 
     def test_dry_run_writes_no_plan_and_posts_nothing(self):

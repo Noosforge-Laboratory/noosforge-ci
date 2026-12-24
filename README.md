@@ -42,6 +42,13 @@ PR code is untrusted. The machine also runs live services. Every property of the
   which checks run. If it edits that file (or a `watch`ed file such as `package.json`) the status says so.
 - **Redaction.** Tokens (GitHub, npm, AWS, JWTs, `Authorization:` headers, `user:pass@` URLs, `*_TOKEN=`/`password=` values, private
   keys, and any secret the bot holds in memory) are masked before they reach a log file, a status or the status page.
+- **Never runs beside the old bot, never twice.** `run-once`, `daemon`, `check` and `release-check` (not `--dry-run`) refuse
+  to start while `noospire-local-ci.service` is active or a process runs `local_ci.py`; `check-config` reports it as an error.
+  A second instance on the same `data_dir` is refused (an `flock` on `data_dir/instance.lock`). There is no switch to override either.
+- **Trust is re-checked.** A collaborator's permission is cached for at most 300 s and an API error is never cached: an error
+  means "unknown", so the PR is skipped for that poll with nothing posted. Just before a PR's code is checked out (after the lock
+  and memory waits) the PR is read again with no cache: still open, same head, same repository, author still allowed. If anything
+  changed, the job is dropped silently and the next poll queues the current head.
 - **Never touches the old bot.** Container names (`nfci-…`) and label (`noosforge-ci=1`) differ from the old bot's, and
   the config refuses a `data_dir` that overlaps `~/.local/share/noospire/local-ci` or `~/.cache/noospire-ci`.
 
@@ -55,10 +62,10 @@ the job when free space drops).
 The repository installs nothing by itself. The service runs a **copy** of the bot.
 
 ```
-sh install.sh                      # refuses unless the checkout is clean and HEAD == origin/main; copies to ~/.local/share/noosforge-ci/bin
+sh install.sh                      # refuses on uncommitted changes; copies the working tree to a NEW version under ~/.local/share/noosforge-ci/bin/versions/ and swaps the `current` symlink
 mkdir -p ~/.config/noosforge-ci
 cp config/config.example.toml ~/.config/noosforge-ci/config.toml    # edit it
-python3 ~/.local/share/noosforge-ci/bin/noosforge-ci check-config
+python3 ~/.local/share/noosforge-ci/bin/current/noosforge-ci check-config
 ```
 
 Then, only when you decide (see [docs/CUTOVER.md](docs/CUTOVER.md) when replacing the noospire bot):
@@ -69,6 +76,13 @@ systemctl --user daemon-reload && systemctl --user enable --now noosforge-ci.ser
 journalctl --user -u noosforge-ci -f
 # optional status page: cp deploy/noosforge-ci-serve.service ... ; enable --now noosforge-ci-serve.service
 ```
+
+Each install is a new directory `bin/versions/<time>-<commit>` and an atomic swap of `bin/current`; the newest three versions are
+kept, so the helper files a running daemon has mounted never disappear. **A running service keeps using its own version until it
+is restarted: run `systemctl --user restart noosforge-ci.service` after every install.** No git remote is needed to install.
+
+Optional unit hardening (`ProtectSystem=strict` with `ReadWritePaths=` for the data dir, the tmp dir and the lock file) is
+**untested** and not enabled; try it on your own machine before relying on it, since `gh`, `docker` and `git` need their own config and sockets.
 
 Needs: `git`, `docker` (context `default`), a logged-in `gh` that can read the repos and write statuses, the pinned
 images present locally (pull them once), the egress sidecar image (see `[egress].image`), and `openssl` for App mode.
@@ -131,6 +145,11 @@ cpus = "2"                               # at most the host's [limits].cpus
 The file is validated strictly: unknown keys, bad names, unpinned images, limits above the host's, absolute or `..`
 paths are all errors. An invalid file on the default branch gives a `<prefix>/config` status of `error` with the reason (never a
 silent pass). Globs: `*` does not cross `/`, `**` does; `*.md` therefore matches only root-level files.
+
+On the default branch the changed files are those of every commit since the last main commit the bot fully checked (when it is an
+ancestor of the head; otherwise the head commit alone), so a docs-only head commit cannot hide an unchecked code commit before it.
+If a profile's required input (e.g. `runner/requirements.txt`) exists on the default branch but is missing at the head, the job
+fails with `required file missing: <path>` instead of reporting a skipped success.
 
 A repo with **no** `.noosforge-ci.toml` falls back to the built-in profile named in the config (`profile = "noospire"`), or
 has no jobs (`profile = "none"`: nothing is posted).

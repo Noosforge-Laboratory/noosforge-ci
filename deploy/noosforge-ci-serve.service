@@ -4,7 +4,7 @@ Description=noosforge-ci status page (127.0.0.1 only, read-only)
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 %h/.local/share/noosforge-ci/bin/noosforge-ci serve
+ExecStart=/usr/bin/python3 %h/.local/share/noosforge-ci/bin/current/noosforge-ci serve
 Nice=10
 Restart=on-failure
 RestartSec=30

@@ -9,7 +9,7 @@ Description=noosforge-ci bot (checks open PRs and default branches, posts commit
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/python3 %h/.local/share/noosforge-ci/bin/noosforge-ci daemon
+ExecStart=/usr/bin/python3 %h/.local/share/noosforge-ci/bin/current/noosforge-ci daemon
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=TMPDIR=%h/.cache/tmp
 Nice=10

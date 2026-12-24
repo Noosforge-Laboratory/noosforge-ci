@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 from . import __version__
+from . import guard
 from .bot import Bot, Locks
 from .config import ConfigError, DEFAULT_CONFIG, Host, load_config
 from .sandbox import InfraError, Sandbox
@@ -51,12 +52,17 @@ def check_config(host: Host, path):
     for r in host.repos:
         print(f"  repo {r.name}: prefix {r.context_prefix}, profile {r.profile}, comment {'ON' if r.comment else 'off'}, "
               f"{'enabled' if r.enabled else 'DISABLED'}")
+    old = guard.old_bot_running()
+    problems = 0
+    if old:
+        print(f"  ERROR: the old noospire bot is running ({old}). This bot refuses to run beside it; see {guard.CUTOVER}.")
+        problems = 1
     if host.app:
         present = host.app.private_key_file.is_file()
         print(f"  GitHub App mode: ON (app id {host.app.app_id}); key file {'found' if present else 'NOT FOUND'} (never read by this check)")
-        return 0 if present else 1
+        return 1 if (problems or not present) else 0
     print("  GitHub App mode: off (commit statuses through gh)")
-    return 0
+    return problems
 
 
 def build_parser():
@@ -107,6 +113,15 @@ def main(argv=None):
         return
     if a.cmd == "selftest-net":
         sys.exit(0 if selftest_net(host) else 1)
+    instance = None
+    if a.cmd in ("run-once", "daemon", "check", "release-check"):
+        try:
+            instance = guard.acquire_instance(host.data_dir)       # held until the process exits
+            if not dry:
+                guard.require_old_bot_stopped()
+        except guard.Refused as e:
+            print(str(e), file=sys.stderr)
+            sys.exit(3)
     bot = Bot(host, dry_run=dry, only_repos=getattr(a, "repo", None) if isinstance(getattr(a, "repo", None), list) else None)
     if a.cmd == "status":
         bot.status()
@@ -121,6 +136,12 @@ def main(argv=None):
     elif a.cmd == "daemon":
         bot.startup_cleanup()
         while True:
+            if not dry:
+                try:
+                    guard.require_old_bot_stopped()
+                except guard.Refused as e:
+                    print(str(e), file=sys.stderr, flush=True)
+                    sys.exit(3)
             try:
                 bot.run_once()
             except Exception as e:      # keep the service alive; report and retry next cycle

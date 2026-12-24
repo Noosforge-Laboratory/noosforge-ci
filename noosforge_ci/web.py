@@ -110,7 +110,8 @@ def make_handler(host: Host):
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'")
             self.end_headers()
-            self.wfile.write(data)
+            if self.command != "HEAD":
+                self.wfile.write(data)           # HEAD: headers only
 
         def _deny(self):
             self.send_response(405)

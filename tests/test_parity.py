@@ -15,7 +15,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tests.helpers import Base, FAKE_GH, FAKE_DOCKER, FIXTURES, REPO, git
+from tests.helpers import NoospireBase, FAKE_GH, FAKE_DOCKER, FIXTURES, REPO, git
 from noosforge_ci import bot as B
 from noosforge_ci.config import Host, RepoCfg
 from noosforge_ci.profiles import DASH_STEPS, RUNNER_INSTALL, RUNNER_TEST, noospire
@@ -43,17 +43,7 @@ def normalise(argv):
     return out
 
 
-class Parity(Base):
-    profile = "noospire"
-    prefix = "local-ci"
-    jobfile = None
-
-    def seed(self):
-        (self.origin / ".github/workflows").mkdir(parents=True)
-        shutil.copy(FIXTURES / "noospire-ci.yml", self.origin / ".github/workflows/ci.yml")
-        (self.origin / "runner").mkdir(); (self.origin / "runner/requirements.txt").write_text("httpx==1\n")
-        (self.origin / "backend").mkdir(); (self.origin / "backend/requirements-dev.txt").write_text("-r requirements.txt\npytest==9.2.0\n")
-
+class Parity(NoospireBase):
     def legacy_cfg(self, tag):
         d = self.tmp / f"legacy-{tag}"; d.mkdir()
         fake = d / "fake"; fake.mkdir()

@@ -42,6 +42,13 @@ Code trong PR là code không tin cậy. Máy này còn chạy dịch vụ thậ
   những kiểm tra nào được chạy. Nếu PR sửa file đó (hoặc file trong `watch` như `package.json`), status sẽ nói rõ.
 - **Che token.** Token (GitHub, npm, AWS, JWT, header `Authorization:`, URL dạng `user:pass@`, giá trị `*_TOKEN=`/`password=`,
   khóa riêng, và mọi bí mật bot đang giữ trong bộ nhớ) bị che trước khi vào file log, status hoặc trang trạng thái.
+- **Không bao giờ chạy cạnh bot cũ, không chạy hai bản.** `run-once`, `daemon`, `check` và `release-check` (không phải `--dry-run`) từ chối
+  khởi động khi `noospire-local-ci.service` đang chạy hoặc có tiến trình chạy `local_ci.py`; `check-config` báo đó là lỗi.
+  Bản thứ hai trên cùng `data_dir` bị từ chối (`flock` trên `data_dir/instance.lock`). Không có công tắc nào để bỏ qua hai điều này.
+- **Quyền tin cậy được kiểm tra lại.** Quyền của collaborator chỉ được nhớ tối đa 300 giây và lỗi API không bao giờ được nhớ: lỗi nghĩa
+  là "chưa biết", PR bị bỏ qua ở lượt đó và không đăng gì. Ngay trước khi code của PR được checkout (sau khi chờ khóa và bộ nhớ),
+  PR được đọc lại không dùng cache: còn mở, cùng head, cùng repo, tác giả vẫn được phép. Nếu có gì đổi, job bị bỏ lặng lẽ và lượt sau
+  sẽ xếp head hiện tại.
 - **Không đụng vào bot cũ.** Tên container (`nfci-…`) và nhãn (`noosforge-ci=1`) khác bot cũ, và cấu hình từ chối `data_dir`
   trùng với `~/.local/share/noospire/local-ci` hoặc `~/.cache/noospire-ci`.
 
@@ -54,10 +61,10 @@ script *của chính nó*, nên cần người đọc diff; bind mount không c�
 Repo này không tự cài gì. Dịch vụ chạy một **bản sao** của bot.
 
 ```
-sh install.sh                      # từ chối nếu checkout chưa sạch hoặc HEAD khác origin/main; chép vào ~/.local/share/noosforge-ci/bin
+sh install.sh                      # từ chối nếu có thay đổi chưa commit; chép thư mục làm việc thành một phiên bản MỚI trong ~/.local/share/noosforge-ci/bin/versions/ rồi đổi symlink `current`
 mkdir -p ~/.config/noosforge-ci
 cp config/config.example.toml ~/.config/noosforge-ci/config.toml    # rồi sửa
-python3 ~/.local/share/noosforge-ci/bin/noosforge-ci check-config
+python3 ~/.local/share/noosforge-ci/bin/current/noosforge-ci check-config
 ```
 
 Chỉ khi bạn quyết định (xem [docs/CUTOVER.md](docs/CUTOVER.md) khi thay bot noospire):
@@ -68,6 +75,13 @@ systemctl --user daemon-reload && systemctl --user enable --now noosforge-ci.ser
 journalctl --user -u noosforge-ci -f
 # trang trạng thái (tùy chọn): chép deploy/noosforge-ci-serve.service tương tự; enable --now noosforge-ci-serve.service
 ```
+
+Mỗi lần cài là một thư mục mới `bin/versions/<giờ>-<commit>` và đổi `bin/current` một cách nguyên tử; giữ ba phiên bản mới nhất,
+nên các file phụ mà daemon đang chạy đã gắn vào không bao giờ biến mất. **Dịch vụ đang chạy vẫn dùng phiên bản của nó cho đến khi
+khởi động lại: chạy `systemctl --user restart noosforge-ci.service` sau mỗi lần cài.** Cài không cần remote git.
+
+Có thể siết unit thêm (`ProtectSystem=strict` cùng `ReadWritePaths=` cho thư mục dữ liệu, thư mục tmp và file khóa), nhưng việc này
+**chưa được thử** và không bật sẵn; hãy tự thử trên máy bạn trước khi dựa vào, vì `gh`, `docker` và `git` cần cấu hình và socket riêng.
 
 Cần: `git`, `docker` (context `default`), `gh` đã đăng nhập có quyền đọc repo và ghi status, các image đã ghim digest có sẵn
 trên máy (pull một lần), image sidecar egress (xem `[egress].image`), và `openssl` cho chế độ App.
@@ -130,6 +144,11 @@ cpus = "2"                               # tối đa bằng [limits].cpus của 
 File được kiểm tra rất chặt: khóa lạ, tên sai, image không ghim, giới hạn vượt mức máy chủ, đường dẫn tuyệt đối hoặc có `..`
 đều là lỗi. File sai trên nhánh mặc định cho status `<prefix>/config` ở mức `error` kèm lý do (không bao giờ im lặng cho qua).
 Glob: `*` không vượt qua `/`, `**` thì có; vì vậy `*.md` chỉ khớp file ở thư mục gốc.
+
+Trên nhánh mặc định, các file đã đổi là của mọi commit kể từ commit main cuối cùng bot đã kiểm tra đầy đủ (khi nó là tổ tiên của head;
+nếu không thì chỉ commit head), nên một commit head chỉ sửa docs không thể che một commit code chưa được kiểm tra trước đó.
+Nếu đầu vào bắt buộc của profile (ví dụ `runner/requirements.txt`) có trên nhánh mặc định nhưng mất ở head, job báo lỗi
+`required file missing: <path>` thay vì báo "bỏ qua" thành công.
 
 Repo **không có** `.noosforge-ci.toml` sẽ dùng profile có sẵn ghi trong cấu hình (`profile = "noospire"`), hoặc không có job nào
 (`profile = "none"`: không đăng gì).

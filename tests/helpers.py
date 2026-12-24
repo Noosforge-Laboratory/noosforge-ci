@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
 
-from noosforge_ci import bot as B  # noqa: E402
+from noosforge_ci import bot as B, guard  # noqa: E402
 from noosforge_ci.config import Host, RepoCfg  # noqa: E402
 
 FIXTURES = HERE / "fixtures"
@@ -57,6 +57,8 @@ if method != "GET":
         c[cid]["body"] = fields["body"]; json.dump(c, open(d + "/comments.json", "w"))
     sys.exit(0)
 rec("read")
+if any(x in path for x in load("fail.json", [])):
+    print("gh: HTTP 502 Bad Gateway", file=sys.stderr); sys.exit(1)
 if path == "user":
     print("bot-user")
 elif "/branches/" in path:
@@ -64,7 +66,16 @@ elif "/branches/" in path:
 elif "pulls?state=open" in path:
     sys.stdout.write(open(d + "/prs.jsonl").read())
 elif "/pulls/" in path:
-    print(load("pr_heads.json")[path.rsplit("/", 1)[1]])
+    n = path.rsplit("/", 1)[1]
+    jq = a[a.index("--jq") + 1] if "--jq" in a else ""
+    if jq == ".head.sha":
+        print(load("pr_heads.json")[n])
+    else:
+        row = [json.loads(l) for l in open(d + "/prs.jsonl") if l.strip() and json.loads(l)["number"] == int(n)][0]
+        info = {"state": "open", "sha": row["sha"], "repo": row["repo"], "base": "/".join(path.split("/")[1:3]),
+                "assoc": row["assoc"], "login": row["login"]}
+        info.update(load("pr_live.json", {}).get(n, {}))
+        print(json.dumps(info))
 elif "/permission" in path:
     print(load("perms.json", {}).get(path.split("/")[-2], "read"))
 elif "/issues/" in path and path.split("?")[0].endswith("/comments"):
@@ -95,7 +106,7 @@ if a[:1] == ["inspect"]:
 if a[:1] == ["run"]:
     cmd = a[-1]
     if sc.get("docker_125"):
-        print("docker: Error response from daemon: nope"); sys.exit(125)
+        print("docker: Error response from daemon: nope " + sc.get("docker_125_text", "")); sys.exit(125)
     if "echo REACHABLE" in cmd:
         if sc.get("leak"): print("REACHABLE")
         elif sc.get("no_errno"): print("BLOCKED")
@@ -114,6 +125,13 @@ if a[:1] == ["run"]:
         print("12 passed, 1 skipped in 2.31s")
     sys.exit(0)
 sys.exit(0)
+'''
+
+
+FAKE_SYSTEMCTL = r'''#!/usr/bin/env python3
+import os, sys
+d = os.path.dirname(os.path.abspath(__file__))
+sys.exit(0 if os.path.exists(d + "/old_bot_active") else 3)      # `is-active --quiet`: 0 = active
 '''
 
 
@@ -154,10 +172,12 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp(prefix="nfci-test-"))
         self.d = self.tmp / "fake"; self.d.mkdir()
-        for name, body in (("gh", FAKE_GH), ("docker", FAKE_DOCKER)):
+        for name, body in (("gh", FAKE_GH), ("docker", FAKE_DOCKER), ("systemctl", FAKE_SYSTEMCTL)):
             p = self.d / name
             p.write_text(body); p.chmod(p.stat().st_mode | stat.S_IEXEC)
         self._env = dict(os.environ)
+        self.proc = self.tmp / "proc"; self.proc.mkdir()
+        self._proc_root = guard.PROC_ROOT; guard.PROC_ROOT = self.proc          # a fake /proc: the real old bot is running here
         os.environ["PATH"] = f"{self.d}:{os.environ['PATH']}"
         os.environ["FAKE_DIR"] = str(self.d)
         self.origin = self.tmp / "origin"; self.origin.mkdir()
@@ -179,6 +199,7 @@ class Base(unittest.TestCase):
             (self.origin / ".noosforge-ci.toml").write_text(self.jobfile)
 
     def tearDown(self):
+        guard.PROC_ROOT = self._proc_root
         os.environ.clear(); os.environ.update(self._env)
         shutil.rmtree(self.tmp, ignore_errors=True)
 
@@ -221,6 +242,20 @@ class Base(unittest.TestCase):
         (self.d / "pr_heads.json").write_text(json.dumps({str(r["number"]): r["sha"] for r in rows}))
         (self.d / "perms.json").write_text(json.dumps(perms or {}))
 
+    def live(self, number, **over):
+        """What the PR looks like when it is re-read right before checkout (gh pulls/N)."""
+        p = self.d / "pr_live.json"
+        cur = json.loads(p.read_text()) if p.exists() else {}
+        cur.setdefault(str(number), {}).update(over)
+        p.write_text(json.dumps(cur))
+
+    def gh_fail(self, *parts):
+        (self.d / "fail.json").write_text(json.dumps(list(parts)))
+
+    def gh_reads(self, needle):
+        p = self.d / "gh.jsonl"
+        return len([1 for l in p.read_text().splitlines() if needle in json.loads(l)["path"]]) if p.exists() else 0
+
     def scenario(self, **kw):
         (self.d / "scenario.json").write_text(json.dumps(kw))
 
@@ -252,3 +287,16 @@ class Base(unittest.TestCase):
 
     def ctx(self, name):
         return f"{self.prefix}/{name}"
+
+
+class NoospireBase(Base):
+    """Fake noospire repository (profile `noospire`, contexts local-ci/dash and local-ci/runner)."""
+    profile = "noospire"
+    prefix = "local-ci"
+    jobfile = None
+
+    def seed(self):
+        (self.origin / ".github/workflows").mkdir(parents=True)
+        shutil.copy(FIXTURES / "noospire-ci.yml", self.origin / ".github/workflows/ci.yml")
+        (self.origin / "runner").mkdir(); (self.origin / "runner/requirements.txt").write_text("httpx==1\n")
+        (self.origin / "backend").mkdir(); (self.origin / "backend/requirements-dev.txt").write_text("-r requirements.txt\npytest==9.2.0\n")

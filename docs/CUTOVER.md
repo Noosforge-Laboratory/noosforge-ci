@@ -1,17 +1,18 @@
 # Cutover: noospire-local-ci.service → noosforge-ci
 
-Nothing here has been run. Every step is the owner's decision. Both bots can be **installed** side by side (different
+Nothing here has been run. The new bot **refuses to run** (`run-once`, `daemon`, `check`, `release-check` without `--dry-run`) while
+`noospire-local-ci.service` is active or any process runs `local_ci.py`, and `check-config` reports that as an error; there is no
+override. It also refuses a second instance on the same data directory. Every step is the owner's decision. Both bots can be **installed** side by side (different
 data directories, container names and labels), but they must not **both run** for the same repo: each would post its own
 statuses and run every job twice.
 
 ## 0. Before touching anything
 
 ```
-cd /path/to/noosforge-ci            # the new repository, on main, clean, == origin/main
-sh install.sh                       # copies to ~/.local/share/noosforge-ci/bin (starts nothing)
+cd /path/to/noosforge-ci            # the new repository, clean checkout (no remote needed)
+sh install.sh                       # new version under ~/.local/share/noosforge-ci/bin/versions/, swaps bin/current (starts nothing)
 mkdir -p ~/.config/noosforge-ci
 cp config/config.example.toml ~/.config/noosforge-ci/config.toml
-python3 ~/.local/share/noosforge-ci/bin/noosforge-ci check-config
 ```
 
 In the config keep only the noospire repo enabled (`profile = "noospire"`, `context_prefix = "local-ci"`); leave the
@@ -21,7 +22,7 @@ Optional rehearsal while the old bot still runs (posts nothing, records no state
 queues behind real jobs):
 
 ```
-python3 ~/.local/share/noosforge-ci/bin/noosforge-ci run-once --repo Noosforge-Laboratory/noospire --dry-run
+python3 ~/.local/share/noosforge-ci/bin/current/noosforge-ci run-once --repo Noosforge-Laboratory/noospire --dry-run
 ```
 
 ## 1. Stop the old bot
@@ -29,6 +30,12 @@ python3 ~/.local/share/noosforge-ci/bin/noosforge-ci run-once --repo Noosforge-L
 ```
 systemctl --user status noospire-local-ci.service       # let a running job finish if you can
 systemctl --user stop noospire-local-ci.service         # its containers are removed on SIGTERM; do not disable it yet
+```
+
+Now validate the config (this is the first moment `check-config` can report no error, because the old bot is stopped):
+
+```
+python3 ~/.local/share/noosforge-ci/bin/current/noosforge-ci check-config
 ```
 
 Leave its unit file, `~/.local/share/noospire/local-ci` and `~/.cache/noospire-ci` exactly as they are: they are the rollback.
@@ -43,11 +50,14 @@ systemctl --user enable --now noosforge-ci.service
 # optional: cp deploy/noosforge-ci-serve.service ~/.config/systemd/user/ && systemctl --user enable --now noosforge-ci-serve.service
 ```
 
+After any later `sh install.sh` (a new version), restart the service: `systemctl --user restart noosforge-ci.service`. A running
+daemon keeps using the version it started from; the newest three versions are kept.
+
 ## 3. Watch one cycle
 
 ```
 journalctl --user -u noosforge-ci -f
-python3 ~/.local/share/noosforge-ci/bin/noosforge-ci status
+python3 ~/.local/share/noosforge-ci/bin/current/noosforge-ci status
 # status page: http://127.0.0.1:8765/
 ```
 
