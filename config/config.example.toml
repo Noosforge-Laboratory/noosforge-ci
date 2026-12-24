@@ -1,0 +1,57 @@
+# noosforge-ci host config. Copy to ~/.config/noosforge-ci/config.toml and edit.
+# Every table is validated; an unknown key is an error. Check it with:  noosforge-ci check-config
+#
+# The owner's laptop already runs the old noospire bot (noospire-local-ci.service). Do not start this one beside it
+# for the same repo: see docs/CUTOVER.md.
+
+[bot]
+interval = 120                                   # seconds between cycles (30..86400)
+data_dir = "~/.local/share/noosforge-ci"         # mirrors, work trees, logs, plans, state; one folder per repo
+tmpdir = "~/.cache/tmp"
+log_days = 14                                    # logs and plans older than this are deleted
+# gh = ["gh"]                                    # the logged-in GitHub CLI (statuses are posted with its login)
+# docker = ["docker", "--context", "default"]
+
+[serve]
+port = 8765                                      # `noosforge-ci serve`; it always binds 127.0.0.1 (not configurable)
+
+# Defaults for every job AND the most a repo's .noosforge-ci.toml may ask for.
+[limits]
+memory = "2560m"
+cpus = "2"
+pids = 2048
+step_timeout = 2700                              # seconds per step
+job_timeout = 5400                               # seconds per job (lock wait excluded)
+
+[gates]
+lock_file = "~/.cache/tmp/noospire-heavy.lock"   # shared with deploys and other agents on this laptop
+lock_wait = 3600
+mem_need_mb = 1200                               # MemAvailable needed to start a job
+mem_wait_max = 1200                              # then the job is deferred to a later cycle
+min_free_gb = 8                                  # disk needed to start
+kill_free_gb = 5                                 # a running job is killed below this
+min_free_inodes = 200000
+kill_free_inodes = 100000
+
+[egress]
+# Steps with network = "egress" can reach only these hosts (TCP 443, no DNS), through the nftables sidecar.
+hosts = ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org"]
+# allow_unpinned_images = false                  # job images must be pinned by digest (name@sha256:...)
+
+# Optional GitHub App mode (OFF unless this table exists). See README "GitHub App mode".
+# [github_app]
+# app_id = 123456
+# private_key_file = "~/.config/noosforge-ci/app-key.pem"   # only the PATH is configured; the bot never reads it itself
+
+[[repo]]
+name = "Noosforge-Laboratory/noospire"
+context_prefix = "local-ci"                      # statuses: local-ci/dash, local-ci/runner (what noospire has today)
+profile = "noospire"                             # built-in jobs while the repo has no .noosforge-ci.toml
+comment = false                                  # optional single PR summary comment (default off)
+# allow_authors = ["dependabot[bot]"]            # besides owners/members/collaborators with write access
+# default_branch = "main"
+
+[[repo]]
+name = "Noosforge-Laboratory/noosforge-ci"
+context_prefix = "noosforge-ci"
+enabled = false                                  # turn on after the repo exists and has a .noosforge-ci.toml on main

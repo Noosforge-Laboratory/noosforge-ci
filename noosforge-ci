@@ -1,0 +1,10 @@
+#!/usr/bin/env python3
+"""Launcher: python3 noosforge-ci <command> (the package sits next to this file)."""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from noosforge_ci.cli import main  # noqa: E402
+
+if __name__ == "__main__":
+    main()

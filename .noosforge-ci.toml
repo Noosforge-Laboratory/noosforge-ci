@@ -1,0 +1,17 @@
+# noosforge-ci checks itself with this file (read from the default branch, never from the PR under test).
+version = 1
+paths_ignore = ["docs/**", "*.md", "LICENSE"]
+
+# python:3.12-slim-bookworm has no git, so this job runs the checks that need no git or Docker: byte-compile everything,
+# the config / job-file validation, redaction, and the unit-file / install-script checks. The full suite (fake GitHub,
+# stub docker, parity against the old bot) needs git: run ./run_tests.sh on the machine before merging.
+[job.unit]
+image = "python@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2"
+commands = [
+  "python -m compileall -q noosforge_ci tests",
+  "python -m unittest tests.test_config tests.test_jobfile tests.test_security.Redaction tests.test_ported.Files.test_unit_file tests.test_ported.Files.test_install_script_only_copies",
+]
+network = "none"
+timeout = 600
+memory = "1g"
+cpus = "1"

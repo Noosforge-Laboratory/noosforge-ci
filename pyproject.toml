@@ -1,0 +1,19 @@
+[project]
+name = "noosforge-ci"
+version = "0.1.0"
+description = "Self-hosted CI check bot: commit statuses (or GitHub App check runs) for several repos, no GitHub Actions needed"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+dependencies = []
+
+[project.scripts]
+noosforge-ci = "noosforge_ci.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["noosforge_ci"]
+[tool.setuptools.package-data]
+noosforge_ci = ["data/*.sh"]

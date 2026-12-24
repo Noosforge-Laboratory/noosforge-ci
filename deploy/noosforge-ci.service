@@ -1,0 +1,28 @@
+# noosforge-ci bot. NOT installed by the repository: the owner decides (see README.md and docs/CUTOVER.md).
+# The unit runs a COPY of the bot made by install.sh (not a working checkout):
+#   sh install.sh
+#   mkdir -p ~/.config/systemd/user && cp deploy/noosforge-ci.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now noosforge-ci.service
+# Do not run it beside noospire-local-ci.service for the same repo.
+[Unit]
+Description=noosforge-ci bot (checks open PRs and default branches, posts commit statuses)
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/share/noosforge-ci/bin/noosforge-ci daemon
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=TMPDIR=%h/.cache/tmp
+Nice=10
+IOSchedulingClass=idle
+Restart=on-failure
+RestartSec=60
+# Limits for the bot process itself (the job containers have their own caps).
+MemoryMax=512M
+TasksMax=256
+# The bot runs as you (it needs gh and docker). PR code only ever runs inside containers.
+NoNewPrivileges=yes
+KillMode=mixed
+TimeoutStopSec=60
+
+[Install]
+WantedBy=default.target

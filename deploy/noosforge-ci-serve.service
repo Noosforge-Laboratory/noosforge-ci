@@ -1,0 +1,17 @@
+# Optional: the read-only status page on 127.0.0.1:8765. NOT installed by the repository.
+[Unit]
+Description=noosforge-ci status page (127.0.0.1 only, read-only)
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 %h/.local/share/noosforge-ci/bin/noosforge-ci serve
+Nice=10
+Restart=on-failure
+RestartSec=30
+MemoryMax=128M
+TasksMax=64
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

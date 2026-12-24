@@ -1,0 +1,100 @@
+"""Per-repo state file (JSON). Every change is reload -> change -> write under an exclusive file lock, so a manual
+`check` beside the service cannot overwrite the other's entries with a stale copy."""
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+
+from .util import now, proc_start
+
+DEFAULTS = {"checked": {}, "attempts": {}, "running": {}, "queued": [], "checkruns": {}, "comments": {}, "last_release": {}}
+
+
+def _fresh():
+    return json.loads(json.dumps(DEFAULTS))
+
+
+class State:
+    def __init__(self, path: Path):
+        self.path = path
+        self.data = _fresh()
+        self.load()
+
+    def load(self):
+        self.data = _fresh()
+        try:
+            loaded = json.loads(self.path.read_text())
+            if isinstance(loaded, dict):
+                for k, v in loaded.items():
+                    if k in DEFAULTS and type(v) is type(DEFAULTS[k]):
+                        self.data[k] = v
+        except (OSError, ValueError):
+            pass
+
+    @contextlib.contextmanager
+    def txn(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.path.with_suffix(".lock"), "a") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            self.load()
+            yield self
+            self._write()
+
+    def _write(self):
+        tmp = self.path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.data, indent=1, sort_keys=True))
+        os.replace(tmp, self.path)
+
+    def done(self, sha): return sha in self.data["checked"]
+
+    def record(self, sha, kind, results, extra=None):
+        with self.txn():
+            self.data["checked"][sha] = {"kind": kind, "at": now(), "results": results, **(extra or {})}
+            self.data["attempts"].pop(sha, None)
+            for k in [k for k in self.data["checkruns"] if k.startswith(sha + "|")]:
+                self.data["checkruns"].pop(k, None)
+
+    def set_queue(self, items):
+        with self.txn():
+            self.data["queued"] = [{"sha": s, "kind": k} for s, k in items]
+
+    def mark_running(self, sha, kind):
+        with self.txn():
+            self.data["running"][sha] = {"kind": kind, "pid": os.getpid(), "start": proc_start(os.getpid()), "at": now()}
+
+    def clear_running(self, sha):
+        with self.txn():
+            self.data["running"].pop(sha, None)
+
+    def set_map(self, table, key, value):
+        with self.txn():
+            if value is None:
+                self.data[table].pop(key, None)
+            else:
+                self.data[table][key] = value
+
+    def recover(self):
+        """Markers left by a bot that died mid-job (its pid is gone, or was recycled) count as one failed attempt each,
+        so a job that kills the bot (OOM, crash) cannot cause an endless restart loop. Returns [(sha, kind, attempts)]."""
+        out = []
+        with self.txn():
+            for sha, v in list(self.data["running"].items()):
+                pid = v.get("pid")
+                if pid and pid != os.getpid():
+                    started = proc_start(pid)
+                    if started is not None and (v.get("start") is None or v.get("start") == started):
+                        continue                 # that bot is still alive
+                self.data["running"].pop(sha, None)
+                out.append((sha, v.get("kind", "sha"), self._bump(sha)))
+        return out
+
+    def _bump(self, sha):
+        self.data["attempts"][sha] = self.data["attempts"].get(sha, 0) + 1
+        return self.data["attempts"][sha]
+
+    def bump(self, sha):
+        with self.txn():
+            return self._bump(sha)
