@@ -331,6 +331,7 @@ class RepoBot:
             sb = Sandbox(host, sha[:8], log)
             self.sandbox = sb
             sb.work = wt
+            sb.gitdir = self.src.paths.mirror
             sb.deadline = time.time() + host.job_timeout
             jctx = JobCtx(self.src, sha, pins_dir, BASE_REF)
             try:

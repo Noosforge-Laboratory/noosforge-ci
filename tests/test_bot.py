@@ -1,5 +1,6 @@
 """Controller behaviour on a generic repo (job file on main): statuses, queueing, skips, failures, dry run."""
 import json
+import re
 import os
 import unittest
 
@@ -157,8 +158,13 @@ class Isolation(Base):
                 self.assertIn(need, j)
             self.assertNotIn("docker.sock", j)
             self.assertNotIn("--privileged", j)
-            self.assertEqual(j.count("--mount"), 1, j)      # only the work tree
+            mounts = [c[i + 1] for i, x in enumerate(c) if x == "--mount"]
+            # the work tree, the read-only git mirror, and (runner job only) the pins / python shim: nothing else
+            self.assertLessEqual(len(mounts), 4, j)
             self.assertIn("dst=/ci/work", j)
+            git = [m for m in mounts if re.fullmatch(r"type=bind,src=([^,]*/mirror\.git),dst=\1,readonly", m)]
+            self.assertEqual(len(git), 1, mounts)
+            self.assertEqual(len([m for m in mounts if m.endswith("readonly")]) + 1, len(mounts), mounts)
             self.assertIn("--network none" if "pytest -q" in c[-1] else "--network container:", j)
 
     def test_no_token_in_container_argv_or_env(self):
@@ -203,6 +209,11 @@ class Isolation(Base):
         from noosforge_ci.jobfile import NODE_IMAGE, PYTHON_IMAGE
         for img in (NODE_IMAGE, PYTHON_IMAGE):
             self.assertRegex(img, r"@sha256:[0-9a-f]{64}$")
+
+    def test_runner_image_is_the_non_slim_python_with_git(self):
+        from noosforge_ci.jobfile import PYTHON_IMAGE
+        self.assertEqual(PYTHON_IMAGE, "python@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3")
+        self.assertNotIn("slim", PYTHON_IMAGE)
 
 
 class Gates(Base):
@@ -296,6 +307,18 @@ class Gates(Base):
     def test_default_lock_path_is_the_shared_one(self):
         from noosforge_ci.config import Host
         self.assertTrue(str(Host().lock_file).endswith(".cache/tmp/noospire-heavy.lock"))
+
+    def test_git_mirror_is_mounted_read_only_at_its_own_path(self):
+        from noosforge_ci.sandbox import Sandbox
+        sb = Sandbox(self.host, "t", lambda s: None)
+        sb.work = self.tmp
+        self.assertEqual(sb.git_mount(), [])                     # no mirror set: nothing extra is mounted
+        sb.gitdir = "/srv/x/mirror.git"
+        args = sb.run_args("img", "/ci/work", "none", "n")
+        self.assertIn("type=bind,src=/srv/x/mirror.git,dst=/srv/x/mirror.git,readonly", args)
+        self.assertEqual(sum(a == "--mount" for a in args), 2)
+        for need in ("--user", "1000:1000", "--cap-drop", "ALL", "no-new-privileges", "--read-only"):
+            self.assertIn(need, args)
 
     def test_job_time_limit(self):
         from noosforge_ci.sandbox import Sandbox

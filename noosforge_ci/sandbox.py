@@ -31,6 +31,7 @@ class Sandbox:
         self.cfg, self.tag, self.log = cfg, tag, log
         self.counter = 0
         self.work = None
+        self.gitdir = None      # the bare mirror behind the worktree: mounted read-only at its own host path
         self.peak = 0.0
         self.deadline = None
         self.abort = None
@@ -93,13 +94,21 @@ class Sandbox:
     def stop_sidecar(self, name):
         self.rm(name)
 
+    def git_mount(self):
+        """The worktree's `.git` file points at <mirror>/worktrees/<name>: mount the mirror read-only at that same
+        absolute path so git works inside the container. It holds only the repository's objects and refs (no
+        credentials: the token is used by the host-side fetch only)."""
+        if not self.gitdir:
+            return []
+        return ["--mount", f"type=bind,src={self.gitdir},dst={self.gitdir},readonly"]
+
     def run_args(self, image, workdir, network, name, extra=(), memory=None, cpus=None):
         memory = memory or self.cfg.memory
         return ["run", "--rm", "--name", name, "--label", LABEL, "--network", network,
                 "--init", "--user", "1000:1000", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--stop-timeout", "10",
                 "--pids-limit", str(self.cfg.pids), "--memory", memory, "--memory-swap", memory,
                 "--cpus", cpus or self.cfg.cpus, "--read-only", "--tmpfs", "/tmp:size=1g,mode=1777,exec",
-                "--mount", f"type=bind,src={self.work},dst=/ci/work", "-w", workdir,
+                "--mount", f"type=bind,src={self.work},dst=/ci/work", *self.git_mount(), "-w", workdir,
                 "-e", "HOME=/tmp", "-e", "CI=true", "-e", "PYTHONDONTWRITEBYTECODE=1",
                 *extra, "-e", "NPM_CONFIG_UPDATE_NOTIFIER=false", "-e", "PIP_DISABLE_PIP_VERSION_CHECK=1",
                 image]

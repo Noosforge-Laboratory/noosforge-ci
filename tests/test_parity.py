@@ -31,8 +31,14 @@ NOTE = lambda s: re.sub(r" in \d+s", " in Ns", s)
 
 
 def normalise(argv):
+    # Deliberate differences from the legacy bot: the read-only git mirror mount, and the non-slim python image (git).
+    argv = list(argv)
+    for i in range(len(argv) - 2, -1, -1):
+        if argv[i] == "--mount" and re.fullmatch(r"type=bind,src=([^,]*mirror\.git),dst=\1,readonly", argv[i + 1]):
+            del argv[i:i + 2]
     out = []
     for a in argv:
+        a = a.replace(PYTHON_IMAGE, L.PYTHON_IMAGE)
         a = re.sub(r"\b(nfci|ci)-(job|egress)-[0-9a-f]{8}(-\d+)?", lambda m: m.group(2).upper() + (m.group(3) or ""), a)
         a = a.replace("noospire-local-ci=1", "LABEL").replace("noosforge-ci=1", "LABEL")
         a = re.sub(r"src=[^,]*\bwork/[0-9a-f]{40},dst=/ci/work", "src=WORK,dst=/ci/work", a)
@@ -118,7 +124,7 @@ class Parity(NoospireBase):
         self.assertEqual(L.CONTEXTS, ("local-ci/dash", "local-ci/runner"))
         self.assertEqual([f"{self.prefix}/{j.name}" for j in js.jobs], list(L.CONTEXTS))
         self.assertEqual(js.jobs[0].image, L.NODE_IMAGE); self.assertEqual(NODE_IMAGE, L.NODE_IMAGE)
-        self.assertEqual(js.jobs[1].image, L.PYTHON_IMAGE); self.assertEqual(PYTHON_IMAGE, L.PYTHON_IMAGE)
+        self.assertEqual(js.jobs[1].image, PYTHON_IMAGE); self.assertNotEqual(PYTHON_IMAGE, L.PYTHON_IMAGE)   # deliberate: non-slim, has git
         from noosforge_ci.config import EGRESS_IMAGE, REGISTRY_HOSTS, STEP_TIMEOUT, JOB_TIMEOUT
         self.assertEqual(EGRESS_IMAGE, L.EGRESS_IMAGE)
         self.assertEqual(REGISTRY_HOSTS, L.REGISTRY_HOSTS)

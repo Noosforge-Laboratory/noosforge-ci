@@ -16,7 +16,8 @@ JOBFILE = ".noosforge-ci.toml"
 
 # Pinned by digest (the same pins the noospire bot uses). Update deliberately (see README).
 NODE_IMAGE = "node@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f"  # node:24-bookworm
-PYTHON_IMAGE = "python@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2"  # python:3.12-slim-bookworm
+# The non-slim image: it ships git, which the runner tests call (the slim one does not).
+PYTHON_IMAGE = "python@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3"  # python:3.12-bookworm
 
 JOB_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 IMAGE_RE = re.compile(r"[a-z0-9][a-z0-9._/-]{0,120}(?::[A-Za-z0-9._-]{1,128})?(?:@sha256:[0-9a-f]{64})?")
