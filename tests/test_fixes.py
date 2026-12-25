@@ -25,6 +25,44 @@ class FakeClock:
     def __call__(self): return self.t
 
 
+class MainRecheck(Base):
+    """The default branch is looked at again right before its job's checkout, like a PR."""
+    def ran(self, sha):
+        return [c for c in self.docker_calls() if c[:1] == ["run"] and f"-{sha[:8]}" in " ".join(c)]
+
+    def run_with_hook(self, hook):
+        orig = B.Locks.acquire
+        def acquire(lk):
+            fh = orig(lk); hook(); return fh
+        B.Locks.acquire = acquire
+        try:
+            self.bot().run_once()
+        finally:
+            B.Locks.acquire = orig
+
+    def test_a_main_that_moved_during_the_lock_wait_is_not_run(self):
+        self.set_gh(main=self.main, prs=[])
+        self.run_with_hook(lambda: (self.d / "main").write_text("e" * 40))
+        self.assertFalse(self.ran(self.main))
+        # Only the static skips (posted before the lock, true of that commit) reach GitHub: nothing pending and no checked result.
+        self.assertFalse([p for p in self.posts() if p["path"].endswith(self.main) and "skipped" not in p.get("description", "")])
+        self.assertIn("main moved (eeeeeeee)", "\n".join(self.out))
+
+    def test_an_api_error_at_the_main_recheck_defers_without_posting(self):
+        self.set_gh(main=self.main, prs=[])
+        self.run_with_hook(lambda: self.gh_fail("/branches/"))
+        self.assertFalse(self.ran(self.main))
+        # Only the static skips (posted before the lock, true of that commit) reach GitHub: nothing pending and no checked result.
+        self.assertFalse([p for p in self.posts() if p["path"].endswith(self.main) and "skipped" not in p.get("description", "")])
+        self.assertIn("deferred: cannot re-check main", "\n".join(self.out))
+
+    def test_a_main_still_at_the_same_head_runs(self):
+        self.set_gh(main=self.main, prs=[])
+        self.bot().run_once()
+        self.assertTrue(self.ran(self.main))
+        self.assertTrue([p for p in self.posts() if p["path"].endswith(self.main)])
+
+
 class TrustTiming(Base):
     def collab_pr(self, n, perm="write", login="writer"):
         sha = self.pr_commit(n, {f"src/f{n}.py": str(n)})

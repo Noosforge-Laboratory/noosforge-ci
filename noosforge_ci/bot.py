@@ -167,7 +167,21 @@ class RepoBot:
         return ok
 
     def recheck(self, sha, kind, log):
-        """Right before a PR's code is checked out (after any lock or memory wait): look at the PR again, with no cache."""
+        """Right before a job's code is checked out (after any lock or memory wait): look again, with no cache.
+        A PR must still be open, at the same head, from the same repository, by an author still trusted. The default branch must
+        still point at the same commit: when it moved (a merge during the wait) the newer head is queued by the next poll, so an
+        outdated default-branch job never holds the heavy lock. An unknown answer defers the job; nothing is posted either way."""
+        if kind == "main":
+            try:
+                head = (self.gh.branch_head() or "").strip()
+            except Exception as e:      # any failed lookup is "unknown", never a reason to run
+                raise Deferred(f"cannot re-check {self.repo.default_branch}: {redact(str(e))}")
+            if not head:
+                raise Deferred(f"cannot re-check {self.repo.default_branch}: empty answer")
+            if head != sha:
+                raise Dropped(f"{self.repo.default_branch} moved ({head[:8]}); the next poll queues it")
+            log(f"re-checked {self.repo.default_branch}: same head")
+            return
         if not kind.startswith("pr-"):
             return
         n = int(kind[3:])
@@ -320,7 +334,7 @@ class RepoBot:
             Sandbox(host, sha[:8], log).cleanup_stale()
             self.wait_for_memory(log)
             self.check_disk()
-            self.recheck(sha, kind, log)          # fresh look at the PR, immediately before its code is checked out
+            self.recheck(sha, kind, log)          # fresh look at the PR or the default branch, immediately before the checkout
             for j in todo:
                 self.report(sha, self.ctx(j.name), "pending", note + "running on the local CI bot", job=j.name)
             if rel_todo:
