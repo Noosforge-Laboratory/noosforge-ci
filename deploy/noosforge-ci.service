@@ -12,6 +12,7 @@ Type=simple
 ExecStart=/usr/bin/python3 %h/.local/share/noosforge-ci/bin/current/noosforge-ci daemon
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 Environment=TMPDIR=%h/.cache/tmp
+Environment=PYTHONUNBUFFERED=1
 Nice=10
 IOSchedulingClass=idle
 Restart=on-failure

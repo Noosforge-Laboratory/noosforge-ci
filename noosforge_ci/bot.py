@@ -5,9 +5,12 @@ from __future__ import annotations
 
 import contextlib
 import fcntl
+import functools
 import re
 import shutil
+import signal
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -24,6 +27,7 @@ from .redact import redact
 from .util import CappedLog, now, remove_tree, trim
 
 MAX_ATTEMPTS = 3
+out_line = functools.partial(print, flush=True)     # stdout is a pipe under systemd: without flush the journal stays empty
 DOCS_TEXT = "docs-only change, checks skipped"
 
 
@@ -31,27 +35,76 @@ class Dropped(Exception):
     """The PR changed between queueing and running (closed, moved, renamed, author downgraded): run nothing, post nothing."""
 
 
+class _LockTimeout(BaseException):
+    """Raised by the SIGALRM handler to break out of a blocking flock (PEP 475 would retry a plain return)."""
+
+
 class Locks:
     """The shared heavy lock (also used by deploys and other agents on this laptop)."""
     def __init__(self, host: Host):
         self.host = host
 
-    def acquire(self):
+    def _open(self):
         self.host.lock_file.parent.mkdir(parents=True, exist_ok=True)
-        fh = open(self.host.lock_file, "a")
+        return open(self.host.lock_file, "a")
+
+    def try_acquire(self):
+        """One non-blocking attempt: the held lock handle, or None when somebody else has it."""
+        fh = self._open()
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fh
+        except OSError:
+            fh.close()
+            return None
+
+    def acquire(self):
+        """Wait for the lock in line (a blocking flock, so the kernel hands it over fairly, like `flock -w` waiters),
+        for at most host.lock_wait seconds. The handle is held until close()."""
+        fh = self._open()
         deadline = time.time() + self.host.lock_wait
+        try:
+            if threading.current_thread() is threading.main_thread():
+                self._wait_blocking(fh, deadline)
+            else:
+                self._wait_polling(fh, deadline)     # signals only work in the main thread
+            return fh
+        except BaseException:
+            fh.close()
+            raise
+
+    @staticmethod
+    def _wait_blocking(fh, deadline):
+        def on_alarm(signum, frame):
+            raise _LockTimeout()
+        old_handler = signal.signal(signal.SIGALRM, on_alarm)
+        old_timer = signal.getitimer(signal.ITIMER_REAL)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, max(deadline - time.time(), 0.001))
+            try:
+                fcntl.flock(fh, fcntl.LOCK_EX)
+            except _LockTimeout:
+                raise InfraError("heavy lock busy for too long") from None
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, old_handler)
+            if old_timer[0] > 0:
+                signal.setitimer(signal.ITIMER_REAL, old_timer[0], old_timer[1])
+
+    @staticmethod
+    def _wait_polling(fh, deadline):
         while True:
             try:
                 fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                return fh
+                return
             except OSError:
                 if time.time() > deadline:
-                    fh.close(); raise InfraError("heavy lock busy for too long")
+                    raise InfraError("heavy lock busy for too long")
                 time.sleep(0.2)
 
 
 class RepoBot:
-    def __init__(self, host: Host, repo: RepoCfg, dry=False, out=print, auth=None):
+    def __init__(self, host: Host, repo: RepoCfg, dry=False, out=out_line, auth=None):
         self.host, self.repo, self.dry, self.out = host, repo, dry, out
         self.paths = host.paths(repo)
         self.gh = GitHub(host, repo)
@@ -256,6 +309,8 @@ class RepoBot:
             note = change_note(files, kind, js.notes)
             lock = self.locks.acquire()
             log(f"lock acquired after {time.time() - t0:.0f}s")
+            # Under the lock no other job of this bot is alive, so anything labelled noosforge-ci=1 is a leftover of a killed bot.
+            Sandbox(host, sha[:8], log).cleanup_stale()
             self.wait_for_memory(log)
             self.check_disk()
             self.recheck(sha, kind, log)          # fresh look at the PR, immediately before its code is checked out
@@ -270,7 +325,6 @@ class RepoBot:
             self.sandbox = sb
             sb.work = wt
             sb.deadline = time.time() + host.job_timeout
-            sb.cleanup_stale()
             jctx = JobCtx(self.src, sha, pins_dir, BASE_REF)
             try:
                 for j in todo:
@@ -430,7 +484,7 @@ class RepoBot:
 
 class Bot:
     """All configured repos, one job at a time (the heavy lock is global to the machine)."""
-    def __init__(self, host: Host, dry_run=False, out=print, only_repos=None, auth=None):
+    def __init__(self, host: Host, dry_run=False, out=out_line, only_repos=None, auth=None):
         self.host, self.dry, self.out = host, dry_run, out
         auth = auth or (AppAuth(host.app) if host.app else None)
         self.repos = [RepoBot(host, r, dry_run, out, auth) for r in host.repos
@@ -443,12 +497,13 @@ class Bot:
         raise ConfigError(f"repo {name!r} is not configured or not enabled")
 
     def startup_cleanup(self):
-        """At service start: remove job containers a killed bot left behind (under the lock, so no live job is hit)."""
+        """At service start: remove job containers a killed bot left behind, but only if the lock is free right now.
+        It never waits (the first cycle must not stall behind another job); every job also cleans up under its own lock."""
         for r in self.repos:
             r.recover_markers()
-        try:
-            lock = Locks(self.host).acquire()
-        except InfraError:
+        lock = Locks(self.host).try_acquire()
+        if lock is None:
+            self.out("startup cleanup skipped: the heavy lock is busy (each job cleans up under its own lock)")
             return
         try:
             Sandbox(self.host, "startup", lambda s: None).cleanup_stale()

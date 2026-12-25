@@ -27,7 +27,9 @@ PR code is untrusted. The machine also runs live services. Every property of the
   allow-list, no DNS, TCP 443 only to the public addresses of the hosts in `[egress].hosts`, private/CGNAT/loopback ranges rejected first). Before each such step the bot checks that the Docker host
   (`172.17.0.1:22`) is refused with "No route to host".
 - **Shared heavy lock** `~/.cache/tmp/noospire-heavy.lock` (the same lock deploys and other agents use) is held for the whole
-  job; **one job at a time** for all repos.
+  job; **one job at a time** for all repos. The bot waits for it in line (a blocking `flock`, bounded by `lock_wait`), like
+  the `flock -w` users; at start-up it only tries once and never waits. Each job removes leftover `noosforge-ci=1` containers
+  right after it gets the lock.
 - **Gates:** MemAvailable ≥ 1200 MiB (otherwise the job is deferred to a later cycle, not failed); free disk ≥ 8 GB and
   200,000 inodes to start; the running job is killed below 5 GB / 100,000 inodes (checked every 2 s).
 - **Time limits:** per step (default 45 min, from the job file or the host cap) and per job (90 min, lock wait excluded).
