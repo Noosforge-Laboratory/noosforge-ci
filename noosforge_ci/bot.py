@@ -75,17 +75,24 @@ class Locks:
 
     @staticmethod
     def _wait_blocking(fh, deadline):
+        waiting = [True]
         def on_alarm(signum, frame):
-            raise _LockTimeout()
+            # Only while still inside flock: an alarm that lands after the lock is taken (or while the finally below runs) is
+            # ignored, so a BaseException can never escape from the cleanup and skip restoring the old handler and timer.
+            if waiting[0]:
+                raise _LockTimeout()
         old_handler = signal.signal(signal.SIGALRM, on_alarm)
         old_timer = signal.getitimer(signal.ITIMER_REAL)
         try:
             signal.setitimer(signal.ITIMER_REAL, max(deadline - time.time(), 0.001))
             try:
                 fcntl.flock(fh, fcntl.LOCK_EX)
+                waiting[0] = False
             except _LockTimeout:
+                waiting[0] = False
                 raise InfraError("heavy lock busy for too long") from None
         finally:
+            waiting[0] = False
             signal.setitimer(signal.ITIMER_REAL, 0)
             signal.signal(signal.SIGALRM, old_handler)
             if old_timer[0] > 0:
