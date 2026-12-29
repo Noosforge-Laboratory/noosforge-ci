@@ -1,0 +1,19 @@
+# Checks for the organization page and website.
+version = 1
+watch = ["site/package.json"]
+paths_ignore = ["profile/**", "*.md", "LICENSE*"]
+
+[job.site]
+image = "node@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f"   # node:24-bookworm
+workdir = "site"
+commands = [
+  { run = "npm ci --no-audit --no-fund", network = "egress" },
+  "npm run typecheck",
+  "npm test",
+  "npm run build:admin",
+]
+
+[job.readme-tools]
+image = "python@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3"   # python:3.12-bookworm
+commands = ["if [ -f tools/test_check_readme.py ]; then python tools/test_check_readme.py; else echo 'no README checker in this commit'; fi"]
+memory = "512m"

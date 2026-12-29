@@ -61,7 +61,7 @@ khóa lạ là lỗi):
 | `[gates]` | `lock_file`, `lock_wait`, `mem_need_mb`, `mem_wait_max`, `min_free_gb`, `kill_free_gb`, `min_free_inodes`, `kill_free_inodes` |
 | `[egress]` | `hosts`, `image`, `bridge_probe`, `probe_image`, `allow_unpinned_images` |
 | `[github_app]` | tùy chọn, xem bên dưới |
-| `[[repo]]` | `name`, `context_prefix`, `profile` (`none`/`noospire`), `comment` (mặc định `false`), `allow_authors`, `default_branch`, `enabled` |
+| `[[repo]]` | `name`, `context_prefix`, `profile` (`none`/`noospire`), `job_file`, `comment` (mặc định `false`), `allow_authors`, `default_branch`, `enabled` |
 
 Mỗi repo có thư mục dữ liệu `repos/<owner>__<repo>/{mirror.git,work/,logs/,plans/,state.json}`.
 Tên status là `<context_prefix>/<job>` (`local-ci/dash` cho noospire, `noosforge-ci/test` cho repo này).
@@ -96,7 +96,8 @@ nếu không thì chỉ commit head), nên một commit head chỉ sửa docs kh
 Nếu đầu vào bắt buộc của profile (ví dụ `runner/requirements.txt`) có trên nhánh mặc định nhưng mất ở head, job báo lỗi
 `required file missing: <path>` thay vì báo "bỏ qua" thành công.
 
-Repo **không có** `.noosforge-ci.toml` sẽ dùng profile có sẵn ghi trong cấu hình (`profile = "noospire"`), hoặc không có job nào
+Repo **không có** `.noosforge-ci.toml` sẽ dùng `job_file` ghi trong cấu hình: một file cùng định dạng, đặt trên máy này
+(có sẵn ở [config/jobs](../config/jobs)). File nằm trong repo luôn được ưu tiên. Nếu không có cả hai, bot dùng profile có sẵn (`profile = "noospire"`), hoặc không có job nào
 (`profile = "none"`: không đăng gì).
 
 ### Profile `noospire`

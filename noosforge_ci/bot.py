@@ -16,7 +16,7 @@ from pathlib import Path
 
 from .config import ConfigError, Host, RepoCfg
 from .github import GitHub, StatusReporter, AppReporter, AppAuth, Unknown, trusted, summary_body
-from .jobfile import JOBFILE, JobSet, parse_jobfile, skip_by_paths, job_selected, change_note
+from .jobfile import JOBFILE, JobSet, parse_jobfile, read_host_jobfile, skip_by_paths, job_selected, change_note
 from .profiles import profile as builtin_profile
 from .release import build_plan, list_artifacts, plan_status, write_plan
 from .runner import JobCtx, run_job, spec_of_release
@@ -255,10 +255,13 @@ class RepoBot:
 
     # ---------------------------------------------------------------- jobs
     def jobset(self):
-        """Jobs come from the default branch's .noosforge-ci.toml (never the PR's), else the built-in profile."""
+        """Jobs come from the default branch's .noosforge-ci.toml (never the PR's), else the host's job_file, else the built-in
+        profile."""
         try:
             text = self.src.blob(BASE_REF, JOBFILE)
         except FileNotFoundError:
+            if self.repo.job_file:
+                return read_host_jobfile(self.repo.job_file, self.host)
             return builtin_profile(self.repo.profile)
         except ValueError as e:
             raise ConfigError(f"{JOBFILE} on {self.repo.default_branch} is not a regular file: {e}")
@@ -284,7 +287,7 @@ class RepoBot:
             try:
                 js = self.jobset()
             except ConfigError as e:
-                msg = f"invalid job file on {repo.default_branch}: {e}"
+                msg = f"invalid job file: {e}" if repo.job_file else f"invalid job file on {repo.default_branch}: {e}"
                 log(msg)
                 results = {self.ctx("config"): ("error", msg)}
                 self.report(sha, self.ctx("config"), "error", msg, job="config")

@@ -1,0 +1,8 @@
+# Checks for noosmouse. The app and its tests need Windows, so this only finds syntax errors.
+version = 1
+paths_ignore = ["*.md", "LICENSE*"]
+
+[job.syntax]
+image = "python@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3"   # python:3.12-bookworm
+commands = ["python - noosmouse.py test_noosmouse.py <<'END'\nimport ast, sys\nfor name in sys.argv[1:]:\n    ast.parse(open(name, encoding='utf-8').read(), name)\n    print(name, 'parses')\nEND"]
+memory = "512m"

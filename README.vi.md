@@ -42,6 +42,7 @@
 | Phần | Làm được gì |
 |---|---|
 | **Nhiều repo** | Theo dõi PR đang mở và nhánh mặc định của từng repo đã cấu hình |
+| **File job** | Mỗi repo ghi các bước kiểm tra trong `.noosforge-ci.toml`. Repo chưa có file này thì bot dùng file đặt trên máy của nó; ví dụ ở [config/jobs](config/jobs) |
 | **Sandbox** | Container dùng một lần, root chỉ đọc, không có bí mật, mặc định không có mạng |
 | **Báo kết quả** | Commit status, hoặc check run của GitHub App nếu bạn bật |
 | **Trang trạng thái** | Hàng đợi, job đang chạy, kết quả và log; chỉ đọc |

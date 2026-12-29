@@ -2,6 +2,12 @@
 
 All notable changes to noosforge-ci are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org).
 
+## [Unreleased]
+
+### Added
+- `job_file` in the host config: checks for a repository that has no `.noosforge-ci.toml` of its own.
+- Ready-made job files for the Noosforge repositories in `config/jobs/`.
+
 ## [0.1.0] - 2026-12-29
 
 First release.

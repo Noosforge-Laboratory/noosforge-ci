@@ -1,0 +1,15 @@
+# Checks for NoosGuard.
+version = 1
+watch = ["package.json", "vite.config.ts"]
+paths_ignore = ["docs/**", "*.md", "LICENSE*"]
+
+[job.verify]
+image = "node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb"   # node:22-bookworm-slim
+commands = [
+  { run = "npm ci --no-audit --no-fund", network = "egress" },
+  "PATH=$PWD/node_modules/.bin:$PATH npm --prefix sdk/node run build",
+  "npx tsc --noEmit && npx tsc --noEmit -p tsconfig.server.json",
+  "npm run test:server -- --maxWorkers=2",
+  "npx vitest run --maxWorkers=2",
+  "VITE_APP_ENV=production npx vite build",
+]

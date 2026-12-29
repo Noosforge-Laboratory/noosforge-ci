@@ -64,7 +64,7 @@ unknown keys are errors):
 | `[gates]` | `lock_file`, `lock_wait`, `mem_need_mb`, `mem_wait_max`, `min_free_gb`, `kill_free_gb`, `min_free_inodes`, `kill_free_inodes` |
 | `[egress]` | `hosts`, `image`, `bridge_probe`, `probe_image`, `allow_unpinned_images` |
 | `[github_app]` | optional, see below |
-| `[[repo]]` | `name`, `context_prefix`, `profile` (`none`/`noospire`), `comment` (default `false`), `allow_authors`, `default_branch`, `enabled` |
+| `[[repo]]` | `name`, `context_prefix`, `profile` (`none`/`noospire`), `job_file`, `comment` (default `false`), `allow_authors`, `default_branch`, `enabled` |
 
 Per repo, the data directory holds `repos/<owner>__<repo>/{mirror.git,work/,logs/,plans/,state.json}`.
 Status contexts are `<context_prefix>/<job>` (`local-ci/dash` for noospire, `noosforge-ci/test` for this repo).
@@ -99,7 +99,8 @@ ancestor of the head; otherwise the head commit alone), so a docs-only head comm
 If a profile's required input (e.g. `runner/requirements.txt`) exists on the default branch but is missing at the head, the job
 fails with `required file missing: <path>` instead of reporting a skipped success.
 
-A repo with **no** `.noosforge-ci.toml` falls back to the built-in profile named in the config (`profile = "noospire"`), or
+A repo with **no** `.noosforge-ci.toml` uses the `job_file` named in the config, a file in the same format kept on this machine
+(ready-made ones: [config/jobs](../config/jobs)). A file in the repo always wins. Without either it falls back to the built-in profile named in the config (`profile = "noospire"`), or
 has no jobs (`profile = "none"`: nothing is posted).
 
 ### The `noospire` profile

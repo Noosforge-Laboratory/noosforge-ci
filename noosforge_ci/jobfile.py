@@ -82,7 +82,7 @@ class NoteRules:
 
 @dataclass
 class JobSet:
-    source: str                        # "jobfile" | "profile:<name>"
+    source: str                        # "jobfile" | "host" | "profile:<name>"
     jobs: list
     release: ReleaseSpec | None = None
     notes: NoteRules = field(default_factory=NoteRules)
@@ -207,6 +207,18 @@ def _common(table, where, host: Host, *, release=False):
             raise ConfigError(f"{where}.cpus: must be a number between 0.1 and the host limit of {host.cpus}")
         cpus = str(cpus)
     return image, workdir, timeout, memory, cpus
+
+
+def read_host_jobfile(path, host: Host) -> JobSet:
+    """The job file the owner keeps on this machine for a repository that has none. Statuses are public in public
+    repositories, so messages name the file without its folder."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
+        raise ConfigError(f"cannot read the host job file {path.name}: {type(e).__name__}")
+    js = parse_jobfile(text, host)
+    js.source = "host"
+    return js
 
 
 def parse_jobfile(text: str, host: Host) -> JobSet:

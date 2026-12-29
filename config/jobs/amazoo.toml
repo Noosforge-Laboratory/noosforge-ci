@@ -1,0 +1,14 @@
+# Checks for Amazoo.
+version = 1
+watch = ["package.json", "vitest.config.ts"]
+paths_ignore = ["docs/**", "*.md", "LICENSE*"]
+
+[job.verify]
+image = "node@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f"   # node:24-bookworm
+commands = [
+  { run = "cp .env.example .env && npm ci --no-audit --no-fund", network = "egress" },
+  "npm run typecheck",
+  "npm test -- --maxWorkers=2",
+  "npm run db:setup",
+  "NEXT_TELEMETRY_DISABLED=1 npm run build",
+]
