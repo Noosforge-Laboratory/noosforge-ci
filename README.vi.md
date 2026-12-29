@@ -37,6 +37,10 @@
 >
 > Nhiều dự án của Noosforge cần kiểm tra ở mọi pull request, nhưng không muốn tốn phút Actions hay vướng thanh toán. Bot này làm việc đó trên một máy có sẵn, và coi code trong PR là code không tin cậy.
 
+![Trang trạng thái: commit đã kiểm tra, kết quả và log của nhiều repo](docs/images/status-page.png)
+
+Ảnh chụp thật trang trạng thái, với kết quả của các repo Noosforge.
+
 ## Tính năng
 
 | Phần | Làm được gì |

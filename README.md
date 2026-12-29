@@ -37,6 +37,10 @@
 >
 > Many Noosforge projects need checks on every pull request, without spending Actions minutes or depending on billing. This bot does that on a machine we already have, and treats pull request code as untrusted.
 
+![Status page: checked commits, results and logs of several repositories](docs/images/status-page.png)
+
+A real screenshot of the status page, with results from Noosforge repositories.
+
 ## Features
 
 | Part | What it does |
