@@ -1,0 +1,20 @@
+# Checks for NoosCompute. Training, Jupyter and Windows checks stay on GitHub Actions.
+version = 1
+watch = ["Cargo.toml", "package.json"]
+paths_ignore = ["docs/**", "*.md", "LICENSE*"]
+
+[job.dashboard]
+image = "node@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f"   # node:24-bookworm
+workdir = "apps/dashboard"
+commands = [
+  { run = "npm ci --no-audit --no-fund", network = "egress" },
+  "npm test -- --maxWorkers=2",
+  "npm run build",
+]
+
+[job.rust-core]
+image = "rust@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d"   # rust:1.100-bookworm
+commands = [
+  { run = "CARGO_HOME=/ci/work/.ci-cargo CARGO_TERM_COLOR=never cargo fetch --locked", network = "egress" },
+  "CARGO_HOME=/ci/work/.ci-cargo CARGO_TERM_COLOR=never cargo test --offline --locked -j 2 -p noos-core -p noos-store",
+]

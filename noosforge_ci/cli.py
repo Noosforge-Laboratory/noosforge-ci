@@ -13,6 +13,7 @@ from . import __version__
 from . import guard
 from .bot import Bot, Locks
 from .config import ConfigError, DEFAULT_CONFIG, Host, load_config
+from .jobfile import read_host_jobfile
 from .sandbox import InfraError, Sandbox
 from .web import serve
 
@@ -54,6 +55,14 @@ def check_config(host: Host, path):
               f"{'enabled' if r.enabled else 'DISABLED'}")
     old = guard.old_bot_running()
     problems = 0
+    for r in host.repos:
+        if r.job_file:
+            try:
+                names = ", ".join(j.name for j in read_host_jobfile(r.job_file, host).jobs)
+                print(f"  job file for {r.name}: {names or 'release only'}")
+            except ConfigError as e:
+                print(f"  ERROR: {r.name}: {e}")
+                problems = 1
     if old:
         print(f"  ERROR: the old noospire bot is running ({old}). This bot refuses to run beside it; see {guard.CUTOVER}.")
         problems = 1

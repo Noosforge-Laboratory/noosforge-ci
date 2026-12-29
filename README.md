@@ -42,6 +42,7 @@
 | Part | What it does |
 |---|---|
 | **Several repositories** | Watches the open PRs and the default branch of every configured repo |
+| **Job files** | Each repo keeps its checks in `.noosforge-ci.toml`. For a repo without one, the bot can use a file kept on its own machine; examples are in [config/jobs](config/jobs) |
 | **Sandbox** | Throw-away containers with a read-only root, no secrets and, by default, no network |
 | **Reporting** | Commit statuses, or GitHub App check runs if you turn them on |
 | **Status page** | Queue, running jobs, results and logs; read only |

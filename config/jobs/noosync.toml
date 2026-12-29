@@ -1,0 +1,11 @@
+# Checks for Noosync, the crates without media libraries. The full Linux and Windows checks stay on GitHub Actions.
+version = 1
+watch = ["Cargo.toml", "deny.toml"]
+paths_ignore = ["docs/**", "*.md", "LICENSE*"]
+
+[job.core]
+image = "rust@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d"   # rust:1.100-bookworm
+commands = [
+  { run = "CARGO_HOME=/ci/work/.ci-cargo CARGO_TERM_COLOR=never cargo fetch --locked", network = "egress" },
+  "CARGO_HOME=/ci/work/.ci-cargo CARGO_TERM_COLOR=never cargo test --offline --locked -j 2 -p noosync-core -p noosync-identity -p noosync-protocol -p noosync-permissions -p noosync-transfer -p noosync-ipc",
+]

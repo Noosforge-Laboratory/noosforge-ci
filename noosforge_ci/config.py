@@ -104,6 +104,7 @@ class RepoCfg:
     allow_authors: tuple = ("dependabot[bot]",)   # besides OWNER/MEMBER/COLLABORATOR(with write access)
     default_branch: str = "main"
     enabled: bool = True
+    job_file: Path | None = None     # job file on this machine, used when the repo has no .noosforge-ci.toml
     fetch_url: str | None = None     # tests only
 
     @property
@@ -305,7 +306,8 @@ def parse_config(text: str, *, base: Host | None = None) -> Host:
     h.repos = []
     for i, r in enumerate(repos):
         where = f"[[repo]] #{i + 1}"
-        check_keys(r, {"name", "context_prefix", "profile", "comment", "allow_authors", "default_branch", "enabled"}, where)
+        check_keys(r, {"name", "context_prefix", "profile", "comment", "allow_authors", "default_branch", "enabled",
+                       "job_file"}, where)
         name = want(r, "name", str, "", where)
         if not REPO_RE.fullmatch(name):
             raise ConfigError(f"{where}.name: expected owner/repo, got {name!r}")
@@ -321,11 +323,18 @@ def parse_config(text: str, *, base: Host | None = None) -> Host:
         branch = want(r, "default_branch", str, "main", where)
         if not BRANCH_RE.fullmatch(branch) or ".." in branch:
             raise ConfigError(f"{where}.default_branch: bad value {branch!r}")
+        job_file = None
+        if "job_file" in r:
+            job_file = expand(want(r, "job_file", str, "", where))
+            if not job_file.is_absolute():
+                raise ConfigError(f"{where}.job_file: expected an absolute path or one that starts with ~/")
+            if profile != "none":
+                raise ConfigError(f"{where}: use either profile or job_file, not both")
         h.repos.append(RepoCfg(
             name=name, context_prefix=prefix, profile=profile,
             comment=want(r, "comment", bool, False, where),
             allow_authors=want_strlist(r, "allow_authors", ("dependabot[bot]",), where),
-            default_branch=branch, enabled=want(r, "enabled", bool, True, where)))
+            default_branch=branch, enabled=want(r, "enabled", bool, True, where), job_file=job_file))
     for bad in FORBIDDEN_DIRS:
         if inside(h.data_dir, bad) or inside(bad, h.data_dir):
             raise ConfigError(f"data_dir must not overlap {bad} (that belongs to the old noospire local-ci bot)")

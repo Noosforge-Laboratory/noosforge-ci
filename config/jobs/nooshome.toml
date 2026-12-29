@@ -1,0 +1,14 @@
+# Checks for NoosHome.
+version = 1
+watch = ["run-tests.sh"]
+paths_ignore = ["docs/**", "*.md", "LICENSE*"]
+
+[job.tests]
+image = "python@sha256:1881c05f01b230414fa4b1fc23f0ac4890a34d1ebdfddbf8e06324dc0bf02ff3"   # python:3.12-bookworm
+commands = ["LOGNAME=ci ./run-tests.sh"]   # the container has no user name
+timeout = 900
+
+[job.web]
+image = "node@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f"   # node:24-bookworm
+commands = ["node --check --input-type=module < web/app.js"]
+memory = "512m"

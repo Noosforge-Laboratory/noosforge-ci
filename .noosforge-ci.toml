@@ -9,7 +9,7 @@ paths_ignore = ["docs/**", "*.md", "LICENSE"]
 image = "python@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2"
 commands = [
   "python -m compileall -q noosforge_ci tests",
-  "python -m unittest tests.test_config tests.test_jobfile tests.test_security.Redaction tests.test_ported.Files.test_unit_file tests.test_ported.Files.test_install_script_only_copies",
+  "python -m unittest tests.test_config tests.test_jobfile tests.test_host_jobfile.ShippedJobFiles tests.test_security.Redaction tests.test_ported.Files.test_unit_file tests.test_ported.Files.test_install_script_only_copies",
 ]
 network = "none"
 timeout = 600
