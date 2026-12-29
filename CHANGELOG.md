@@ -1,0 +1,16 @@
+# Changelog
+
+All notable changes to noosforge-ci are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org).
+
+## [0.1.0] - 2026-12-29
+
+First release.
+
+### Added
+- Checks for the open pull requests and default branch of several repositories, in locked-down Docker containers.
+- Results as commit statuses, or as GitHub App check runs.
+- Read-only status page on 127.0.0.1.
+- `release-check`, which builds the default branch and writes a deploy plan without deploying.
+
+### Not tested yet
+- GitHub App mode against live GitHub.
