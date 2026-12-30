@@ -7,6 +7,7 @@ All notable changes to noosforge-ci are documented here. The format follows [Kee
 ### Added
 - `job_file` in the host config: checks for a repository that has no `.noosforge-ci.toml` of its own.
 - Ready-made job files for the Noosforge repositories in `config/jobs/`.
+- Messages on Telegram or a webhook (plain JSON, Discord, Slack) when a check turns red and when it is green again. Off by default; `notify-test` sends a test.
 
 ## [0.1.0] - 2026-12-29
 

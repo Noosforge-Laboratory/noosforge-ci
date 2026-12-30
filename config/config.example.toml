@@ -43,6 +43,15 @@ hosts = ["registry.npmjs.org", "pypi.org", "files.pythonhosted.org"]   # Rust: a
 # app_id = 123456
 # private_key_file = "~/.config/noosforge-ci/app-key.pem"   # only the PATH is configured; the bot never reads it itself
 
+# Optional messages when the default branch turns red and when it is green again (OFF unless this table exists).
+# The secrets stay in their own files (chmod 600). Try it with:  noosforge-ci notify-test
+# [notify]
+# telegram_token_file = "~/.config/noosforge-ci/telegram-token"   # the token from @BotFather
+# telegram_chat = "123456789"                    # chat number in quotes, or "@channelname"
+# webhook_url_file = "~/.config/noosforge-ci/webhook-url"         # an https address
+# webhook_format = "json"                        # "json", "discord" or "slack"
+# pull_requests = false                          # true: also tell about pull requests
+
 [[repo]]
 name = "Noosforge-Laboratory/noospire"
 context_prefix = "local-ci"                      # statuses: local-ci/dash, local-ci/runner (what noospire has today)

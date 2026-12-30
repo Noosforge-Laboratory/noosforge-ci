@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from . import __version__
-from . import guard
+from . import guard, notify
 from .bot import Bot, Locks
 from .config import ConfigError, DEFAULT_CONFIG, Host, load_config
 from .jobfile import read_host_jobfile
@@ -66,6 +66,15 @@ def check_config(host: Host, path):
     if old:
         print(f"  ERROR: the old noospire bot is running ({old}). This bot refuses to run beside it; see {guard.CUTOVER}.")
         problems = 1
+    if host.notify:
+        print(f"  messages: {', '.join(n for n, _ in notify.channels(host.notify))}{' (PRs too)' if host.notify.pull_requests else ''}")
+        for f in (host.notify.telegram_token_file, host.notify.webhook_url_file):
+            try:
+                if f:
+                    notify.read_secret(f)
+            except notify.NotifyError as e:
+                print(f"  ERROR: {e}")
+                problems = 1
     if host.app:
         present = host.app.private_key_file.is_file()
         print(f"  GitHub App mode: ON (app id {host.app.app_id}); key file {'found' if present else 'NOT FOUND'} (never read by this check)")
@@ -99,6 +108,7 @@ def build_parser():
     p = add("release-check", "build the default branch and write a deploy PLAN (never deploys)", dry=True)
     p.add_argument("repo"); p.add_argument("--base", help="commit the plan is relative to (default: the last release-checked one)")
     add("check-config", "validate the host config and exit")
+    add("notify-test", "send one test message to every configured channel")
     add("selftest-net", "prove the sandbox network rules (takes the heavy lock)")
     return ap
 
@@ -112,6 +122,8 @@ def main(argv=None):
         sys.exit(2)
     if a.cmd == "check-config":
         sys.exit(check_config(host, a.config))
+    if a.cmd == "notify-test":
+        sys.exit(0 if notify.send_test(host, print) else 1)
     def on_signal(signum, frame):       # containers are removed by the finally blocks while this unwinds
         raise SystemExit(128 + signum)
     signal.signal(signal.SIGTERM, on_signal)

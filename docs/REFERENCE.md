@@ -64,6 +64,7 @@ unknown keys are errors):
 | `[gates]` | `lock_file`, `lock_wait`, `mem_need_mb`, `mem_wait_max`, `min_free_gb`, `kill_free_gb`, `min_free_inodes`, `kill_free_inodes` |
 | `[egress]` | `hosts`, `image`, `bridge_probe`, `probe_image`, `allow_unpinned_images` |
 | `[github_app]` | optional, see below |
+| `[notify]` | optional: `telegram_token_file`, `telegram_chat`, `webhook_url_file`, `webhook_format` (`json`/`discord`/`slack`), `pull_requests` (default `false`), see [Messages](#messages) |
 | `[[repo]]` | `name`, `context_prefix`, `profile` (`none`/`noospire`), `job_file`, `comment` (default `false`), `allow_authors`, `default_branch`, `enabled` |
 
 Per repo, the data directory holds `repos/<owner>__<repo>/{mirror.git,work/,logs/,plans/,state.json}`.
@@ -142,6 +143,21 @@ other job (no secrets, no production access), and commands such as `deploy`, `wr
 - **Summary comment** (`comment = true` per repo, **off by default**): one comment per PR, created once and then edited in
   place, with a table of job, result, duration and log id. No @-mentions and no log text. It only ever edits a comment
   that starts with the bot's marker *and* was written by the bot's own login.
+
+## Messages
+
+With a `[notify]` table the bot sends one message when the default branch turns red and one when it is green again, on Telegram,
+a webhook, or both. Runs that change nothing are silent, and so is the first green. `pull_requests = true` does the same per open PR.
+
+- **What is sent:** repository, branch or PR number, commit, the failed checks with their one-line description (redacted, at
+  most 200 characters each) and the GitHub address of the commit. Never a log. For a private repository this text leaves your machine.
+- **Secrets** stay in their own files, which only you may read (`chmod 600`, otherwise they are refused). The Telegram token and the
+  webhook address never appear in a log or an error.
+- The webhook address must be https (plain http only to this machine), and redirects are not followed.
+- A message that could not be sent is tried again on the next cycle. It never changes a check result.
+- `json` posts `{text, repo, target, sha, state, failed: [{check, description}], url}`; `state` is `red` or `green`.
+
+Put the secrets in place, run `noosforge-ci check-config`, then `noosforge-ci notify-test`, then restart the service.
 
 ## GitHub App mode (optional, off unless configured)
 

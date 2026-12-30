@@ -49,6 +49,7 @@
 | **File job** | Mỗi repo ghi các bước kiểm tra trong `.noosforge-ci.toml`. Repo chưa có file này thì bot dùng file đặt trên máy của nó; ví dụ ở [config/jobs](config/jobs) |
 | **Sandbox** | Container dùng một lần, root chỉ đọc, không có bí mật, mặc định không có mạng |
 | **Báo kết quả** | Commit status, hoặc check run của GitHub App nếu bạn bật |
+| **Báo tin** | Telegram hoặc webhook (Discord, Slack, JSON) khi kiểm tra chuyển sang đỏ và khi xanh lại; mặc định tắt |
 | **Trang trạng thái** | Hàng đợi, job đang chạy, kết quả và log; chỉ đọc |
 | **`release-check`** | Build nhánh mặc định và viết kế hoạch deploy. Bot **không bao giờ tự deploy** |
 
@@ -112,6 +113,7 @@ noosforge-ci status                                                     # kết 
 noosforge-ci check OWNER/REPO <sha|PR#|main> [--full] [--only JOB] [--dry-run]
 noosforge-ci release-check OWNER/REPO [--base SHA] [--dry-run]          # build main và viết kế hoạch deploy
 noosforge-ci check-config                                               # kiểm tra cấu hình, không đổi gì
+noosforge-ci notify-test                                                # gửi một tin thử tới mọi kênh đã cấu hình
 noosforge-ci selftest-net                                               # chứng minh luật mạng của sandbox (giữ khóa nặng)
 ```
 

@@ -10,7 +10,8 @@ from pathlib import Path
 
 from .util import now, proc_start
 
-DEFAULTS = {"checked": {}, "attempts": {}, "running": {}, "queued": [], "checkruns": {}, "comments": {}, "last_release": {}, "last_main": ""}
+DEFAULTS = {"checked": {}, "attempts": {}, "running": {}, "queued": [], "checkruns": {}, "comments": {}, "last_release": {}, "last_main": "",
+            "verdicts": {}, "told": {}}
 
 
 def _fresh():
@@ -77,6 +78,14 @@ class State:
                 self.data[table].pop(key, None)
             else:
                 self.data[table][key] = value
+
+    def drop_closed(self, open_prs):
+        """Forget what was told about PRs that are no longer open."""
+        def closed(target): return target.startswith("pr-") and target not in open_prs
+        if any(closed(t) for t in self.data["verdicts"]):
+            with self.txn():
+                self.data["verdicts"] = {t: v for t, v in self.data["verdicts"].items() if not closed(t)}
+                self.data["told"] = {k: v for k, v in self.data["told"].items() if not closed(k.split("|", 1)[1])}
 
     def recover(self):
         """Markers left by a bot that died mid-job (its pid is gone, or was recycled) count as one failed attempt each,

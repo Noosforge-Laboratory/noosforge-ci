@@ -16,6 +16,7 @@ from pathlib import Path
 
 from .config import ConfigError, Host, RepoCfg
 from .github import GitHub, StatusReporter, AppReporter, AppAuth, Unknown, trusted, summary_body
+from . import notify
 from .jobfile import JOBFILE, JobSet, parse_jobfile, read_host_jobfile, skip_by_paths, job_selected, change_note
 from .profiles import profile as builtin_profile
 from .release import build_plan, list_artifacts, plan_status, write_plan
@@ -136,6 +137,22 @@ class RepoBot:
         else:
             self.reporter.status(sha, context, state, desc, job=job, seconds=seconds, log_id=sha[:12])
 
+    def verdict(self, sha, kind, results, only=None):
+        """Remember red or green for this branch or PR and tell the channels. A run of one job says nothing about the rest."""
+        cfg = self.host.notify
+        if self.dry or not cfg or only or not results or not (kind == "main" or (kind.startswith("pr-") and cfg.pull_requests)):
+            return
+        target = self.repo.default_branch if kind == "main" else kind
+        self.state.set_map("verdicts", target, notify.verdict_of(sha, results))
+        self.tell()
+
+    def tell(self):
+        try:
+            if not self.dry:
+                notify.deliver(self.host, self.repo.name, self.state, self.out)
+        except Exception as e:           # a message problem never changes a check result
+            self.out(f"  message failed: {type(e).__name__}")
+
     def update_comment(self, number, sha, rows):
         """Optional single PR summary comment (OFF by default). Created once, then edited in place."""
         if self.dry or not self.repo.comment:
@@ -208,6 +225,8 @@ class RepoBot:
         """[(sha, kind)] of unchecked heads: open PRs of this repo by trusted authors, and the default branch."""
         prs = self.gh.open_prs()
         main = self.gh.branch_head()
+        if not self.dry:
+            self.state.drop_closed({f"pr-{pr['number']}" for pr in prs})
         found, seen = [], set()
         for pr in prs:
             if not self.trusted(pr):
@@ -292,6 +311,7 @@ class RepoBot:
                 results = {self.ctx("config"): ("error", msg)}
                 self.report(sha, self.ctx("config"), "error", msg, job="config")
                 self.finish(sha, kind, results, t0)
+                self.verdict(sha, kind, results)
                 return results
             if js is None or (not js.jobs and not js.release):
                 log("no jobs defined (no .noosforge-ci.toml on the default branch and no profile)")
@@ -327,6 +347,7 @@ class RepoBot:
                 self.report(sha, c, s, d, job=c.split("/", 1)[1], seconds=0)
             if not todo and not rel_todo:
                 self.finish(sha, kind, results, t0)
+                self.verdict(sha, kind, results, only)
                 self.after_results(kind, sha, results)
                 return results
             self.check_disk()
@@ -371,6 +392,7 @@ class RepoBot:
             finally:
                 self.src.remove_worktree(sha)
             self.finish(sha, kind, results, t0)
+            self.verdict(sha, kind, results, only)
             self.after_results(kind, sha, results)
             return results
         except Dropped as e:
@@ -392,7 +414,9 @@ class RepoBot:
                 for c in contexts or [self.ctx("ci")]:
                     self.report(sha, c, "error", f"local CI could not run: {msg}", job=c.split("/", 1)[1])
                 if not self.dry:
-                    self.state.record(sha, kind, {c: ("error", msg) for c in contexts or [self.ctx("ci")]})
+                    results = {c: ("error", msg) for c in contexts or [self.ctx("ci")]}
+                    self.state.record(sha, kind, results)
+                    self.verdict(sha, kind, results)
             return None
         finally:
             self.sandbox = None
@@ -460,10 +484,13 @@ class RepoBot:
             if n >= MAX_ATTEMPTS:
                 c = self.ctx("ci")
                 self.report(sha, c, "error", "local CI bot died while checking this commit (3 times)", job="ci")
-                self.state.record(sha, kind, {c: ("error", "bot died during the job")})
+                results = {c: ("error", "bot died during the job")}
+                self.state.record(sha, kind, results)
+                self.verdict(sha, kind, results)
 
     def run_once(self):
         self.prune_logs()
+        self.tell()                              # messages that could not be sent before
         todo = self.discover()
         if not self.dry:
             self.state.set_queue(todo)
