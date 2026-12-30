@@ -47,6 +47,7 @@ A real screenshot of the status page, with results from Noosforge repositories.
 |---|---|
 | **Several repositories** | Watches the open PRs and the default branch of every configured repo |
 | **Job files** | Each repo keeps its checks in `.noosforge-ci.toml`. For a repo without one, the bot can use a file kept on its own machine; examples are in [config/jobs](config/jobs) |
+| **Matrix** | One job with several versions, for example Python 3.12 and 3.14, each with its own result |
 | **Schedule** | A job can also run every day or once a week at a set time, for example to find a dependency that broke |
 | **Sandbox** | Throw-away containers with a read-only root, no secrets and, by default, no network |
 | **Reporting** | Commit statuses, or GitHub App check runs if you turn them on |

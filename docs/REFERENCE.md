@@ -97,6 +97,24 @@ The file is validated strictly: unknown keys, bad names, unpinned images, limits
 paths are all errors. An invalid file on the default branch gives a `<prefix>/config` status of `error` with the reason (never a
 silent pass). Globs: `*` does not cross `/`, `**` does; `*.md` therefore matches only root-level files.
 
+**Matrix.** One job, several versions. Each variant is a job of its own with its own status, here `test-py312` and `test-py314`:
+
+```toml
+[job.test]
+commands = ["python -m pytest -q"]
+[job.test.matrix]                        # name = image; at most 8
+py312 = "python@sha256:…"
+py314 = "python@sha256:…"
+
+[job.lib]
+image = "python@sha256:…"
+matrix = ["core", "web"]                 # or only names, with the job's image
+commands = ["python -m pytest -q tests/{matrix}"]     # {matrix} is the variant's name
+```
+
+Variants run one after the other, so the time adds up and counts toward `job_timeout`. `check --only test` runs all variants of
+`test`, `--only test-py312` just one. Turning a job into a matrix changes its status names: update required checks on GitHub.
+
 **Schedule.** A job with a `schedule` also runs on the head of the default branch at that time (the clock of the bot's machine),
 even when nothing changed. It starts in the first cycle after that time and waits for the lock and memory like any other job. If the
 machine was off, one missed run is made up for. A job the bot sees for the first time waits for its next time. The result is posted on

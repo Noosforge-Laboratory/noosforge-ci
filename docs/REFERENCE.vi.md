@@ -94,6 +94,24 @@ File được kiểm tra rất chặt: khóa lạ, tên sai, image không ghim, 
 đều là lỗi. File sai trên nhánh mặc định cho status `<prefix>/config` ở mức `error` kèm lý do (không bao giờ im lặng cho qua).
 Glob: `*` không vượt qua `/`, `**` thì có; vì vậy `*.md` chỉ khớp file ở thư mục gốc.
 
+**Matrix.** Một job, nhiều phiên bản. Mỗi bản là một job riêng với status riêng, ở đây là `test-py312` và `test-py314`:
+
+```toml
+[job.test]
+commands = ["python -m pytest -q"]
+[job.test.matrix]                        # tên = image; tối đa 8
+py312 = "python@sha256:…"
+py314 = "python@sha256:…"
+
+[job.lib]
+image = "python@sha256:…"
+matrix = ["core", "web"]                 # hoặc chỉ ghi tên, dùng chung image của job
+commands = ["python -m pytest -q tests/{matrix}"]     # {matrix} là tên của bản đang chạy
+```
+
+Các bản chạy lần lượt nên thời gian cộng dồn và tính vào `job_timeout`. `check --only test` chạy mọi bản của `test`,
+`--only test-py312` chỉ chạy một bản. Đổi một job sang matrix sẽ đổi tên status: nhớ sửa các check bắt buộc trên GitHub.
+
 **Chạy theo lịch.** Job có `schedule` cũng chạy trên commit mới nhất của nhánh mặc định vào giờ đó (giờ của máy chạy bot), dù
 không có gì đổi. Nó bắt đầu ở lượt đầu tiên sau giờ hẹn và chờ khóa, chờ RAM như mọi job. Nếu lúc đó máy tắt, bot chạy bù một lần.
 Job bot mới thấy lần đầu thì chờ đến giờ kế tiếp. Kết quả ghi lên chính commit đó, và [tin báo](#báo-tin) nêu tên job.

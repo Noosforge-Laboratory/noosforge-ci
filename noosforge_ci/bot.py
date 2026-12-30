@@ -327,8 +327,8 @@ class RepoBot:
             files = self.src.changed_files(sha, kind, last_main=self.state.data.get("last_main") or None)
             log(f"changed files: {len(files)}")
             do_release = bool(js.release) and kind == "main"
-            # `only` is one name (check --only) or the names that are due (a scheduled run)
-            chosen = [j for j in js.jobs if (j.name in ((only,) if isinstance(only, str) else only) if only else not j.only_scheduled)]
+            # `only` is one name (check --only; a matrix job's name means all its variants) or the names that are due (a scheduled run)
+            chosen = [j for j in js.jobs if ({j.name, j.group} & set((only,) if isinstance(only, str) else only) if only else not j.only_scheduled)]
             contexts = [self.ctx(j.name) for j in chosen] + ([self.ctx("release")] if do_release else [])
             # static skips (no container needed)
             results, todo = {}, []
