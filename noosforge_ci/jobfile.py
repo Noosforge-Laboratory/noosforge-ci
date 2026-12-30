@@ -5,6 +5,7 @@ a PR cannot change which checks run for itself.
 """
 from __future__ import annotations
 
+import datetime
 import fnmatch
 import re
 import tomllib
@@ -24,6 +25,8 @@ IMAGE_RE = re.compile(r"[a-z0-9][a-z0-9._/-]{0,120}(?::[A-Za-z0-9._-]{1,128})?(?
 DIGEST_RE = re.compile(r".+@sha256:[0-9a-f]{64}")
 WORKDIR_RE = re.compile(r"(?!/)(?!.*(?:^|/)\.\.(?:/|$))[A-Za-z0-9._/-]{1,200}")
 PART_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
+DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+SCHEDULE_RE = re.compile(rf"(daily|{'|'.join(DAYS)}) ([01]\d|2[0-3]):([0-5]\d)")
 DEPLOY_WORDS = re.compile(r"\b(deploy|wrangler|kubectl|terraform|ansible|helm|rsync|scp|ssh|systemctl)\b|docker\s+(push|compose|stack|service)|git\s+push|npm\s+publish|twine\s+upload",
                           re.I)
 
@@ -63,6 +66,8 @@ class JobSpec:
     timeout: int | None = None         # per step, seconds; None: host default
     memory: str | None = None
     cpus: str | None = None
+    schedule: str | None = None        # "daily 03:00" or "mon 03:00", this machine's time: also run then, on the default branch
+    only_scheduled: bool = False       # run at that time only, not for commits and PRs
     # built-in profile extras
     if_exists: str | None = None       # skip with success when this path is absent from the commit
     if_exists_text: str = "skipped"
@@ -119,6 +124,16 @@ def skip_by_paths(files, paths_ignore) -> bool:
     return bool(paths_ignore) and bool(files) and all(match_any(f, paths_ignore) for f in files)
 
 
+def last_slot(schedule: str, now: datetime.datetime) -> float:
+    """The latest time at or before `now` when the schedule was due (both in this machine's time)."""
+    day, hour, minute = SCHEDULE_RE.fullmatch(schedule).groups()
+    for back in range(8):
+        t = datetime.datetime.combine(now.date() - datetime.timedelta(back), datetime.time(int(hour), int(minute)))
+        if t <= now and day in ("daily", DAYS[t.weekday()]):
+            return t.timestamp()
+    raise AssertionError("a week has every day")
+
+
 def job_selected(files, job: JobSpec) -> bool:
     if not job.paths or "." in files:
         return True
@@ -141,7 +156,8 @@ def change_note(files, kind, rules: NoteRules) -> str:
 
 # ------------------------------------------------------------------ parsing
 
-JOB_KEYS = {"image", "commands", "workdir", "paths", "paths_ignore", "network", "timeout", "memory", "cpus"}
+JOB_KEYS = {"image", "commands", "workdir", "paths", "paths_ignore", "network", "timeout", "memory", "cpus", "schedule",
+            "only_scheduled"}
 RELEASE_KEYS = {"image", "commands", "workdir", "network", "timeout", "memory", "cpus", "parts", "migrations_glob",
                 "artifacts", "rollback_prefix", "paths_ignore"}
 TOP_KEYS = {"version", "watch", "paths_ignore", "job", "release"}
@@ -241,10 +257,17 @@ def parse_jobfile(text: str, host: Host) -> JobSet:
             raise ConfigError(f"{where}: 'release' is reserved for the [release] table")
         check_keys(t, JOB_KEYS, where)
         image, workdir, timeout, memory, cpus = _common(t, where, host)
+        schedule = want(t, "schedule", str, "", where) or None
+        if "schedule" in t and not (schedule and SCHEDULE_RE.fullmatch(schedule)):
+            raise ConfigError(f"{where}.schedule: expected 'daily HH:MM' or a day such as 'mon HH:MM'")
+        only_scheduled = want(t, "only_scheduled", bool, False, where)
+        if only_scheduled and not schedule:
+            raise ConfigError(f"{where}.only_scheduled: needs a schedule")
         jobs.append(JobSpec(name=name, image=image, steps=_steps(t, where, "none"), workdir=workdir,
                             paths=_globs(t.get("paths", []), where + ".paths"),
                             paths_ignore=_globs(t.get("paths_ignore", []), where + ".paths_ignore"),
-                            timeout=timeout, memory=memory, cpus=cpus, label=name))
+                            timeout=timeout, memory=memory, cpus=cpus, label=name,
+                            schedule=schedule, only_scheduled=only_scheduled))
     release = None
     if "release" in raw:
         t, where = raw["release"], "[release]"

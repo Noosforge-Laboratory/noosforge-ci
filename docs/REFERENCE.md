@@ -89,11 +89,18 @@ network = "none"                         # default for commands: "none" or "egre
 timeout = 1200                           # seconds per step; at most the host's [limits].step_timeout
 memory = "2g"                            # at most the host's [limits].memory
 cpus = "2"                               # at most the host's [limits].cpus
+schedule = "daily 03:00"                 # optional: also run at this time; "mon 03:00" for once a week
+only_scheduled = true                    # optional: only then, not for commits and pull requests
 ```
 
 The file is validated strictly: unknown keys, bad names, unpinned images, limits above the host's, absolute or `..`
 paths are all errors. An invalid file on the default branch gives a `<prefix>/config` status of `error` with the reason (never a
 silent pass). Globs: `*` does not cross `/`, `**` does; `*.md` therefore matches only root-level files.
+
+**Schedule.** A job with a `schedule` also runs on the head of the default branch at that time (the clock of the bot's machine),
+even when nothing changed. It starts in the first cycle after that time and waits for the lock and memory like any other job. If the
+machine was off, one missed run is made up for. A job the bot sees for the first time waits for its next time. The result is posted on
+that commit, and [messages](#messages) name the job. `check OWNER/REPO main --only JOB` runs it now.
 
 On the default branch the changed files are those of every commit since the last main commit the bot fully checked (when it is an
 ancestor of the head; otherwise the head commit alone), so a docs-only head commit cannot hide an unchecked code commit before it.
