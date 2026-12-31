@@ -24,6 +24,8 @@ JOB_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
 IMAGE_RE = re.compile(r"[a-z0-9][a-z0-9._/-]{0,120}(?::[A-Za-z0-9._-]{1,128})?(?:@sha256:[0-9a-f]{64})?")
 DIGEST_RE = re.compile(r".+@sha256:[0-9a-f]{64}")
 WORKDIR_RE = re.compile(r"(?!/)(?!.*(?:^|/)\.\.(?:/|$))[A-Za-z0-9._/-]{1,200}")
+VARIANT_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,15}")
+MAX_VARIANTS = 8
 PART_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 SCHEDULE_RE = re.compile(rf"(daily|{'|'.join(DAYS)}) ([01]\d|2[0-3]):([0-5]\d)")
@@ -67,6 +69,7 @@ class JobSpec:
     memory: str | None = None
     cpus: str | None = None
     schedule: str | None = None        # "daily 03:00" or "mon 03:00", this machine's time: also run then, on the default branch
+    group: str = ""                    # the name in the job file, when this is one variant of a matrix
     only_scheduled: bool = False       # run at that time only, not for commits and PRs
     # built-in profile extras
     if_exists: str | None = None       # skip with success when this path is absent from the commit
@@ -157,7 +160,7 @@ def change_note(files, kind, rules: NoteRules) -> str:
 # ------------------------------------------------------------------ parsing
 
 JOB_KEYS = {"image", "commands", "workdir", "paths", "paths_ignore", "network", "timeout", "memory", "cpus", "schedule",
-            "only_scheduled"}
+            "only_scheduled", "matrix"}
 RELEASE_KEYS = {"image", "commands", "workdir", "network", "timeout", "memory", "cpus", "parts", "migrations_glob",
                 "artifacts", "rollback_prefix", "paths_ignore"}
 TOP_KEYS = {"version", "watch", "paths_ignore", "job", "release"}
@@ -225,6 +228,36 @@ def _common(table, where, host: Host, *, release=False):
     return image, workdir, timeout, memory, cpus
 
 
+def _variants(name, table, where):
+    """A matrix as [(job name, table of that job)]: a list of names, or a table of name -> image. In the commands, `{matrix}`
+    stands for the variant's name (letters, digits, - and _ only, so it is safe in a shell)."""
+    if "matrix" not in table:
+        return [(name, table)]
+    m = table["matrix"]
+    if isinstance(m, dict):
+        if "image" in table:
+            raise ConfigError(f"{where}: give the image in the job or in the matrix, not in both")
+        if not all(isinstance(i, str) for i in m.values()):
+            raise ConfigError(f"{where}.matrix: expected name = \"image\"")
+    elif not isinstance(m, list) or not all(isinstance(v, str) for v in m) or len(set(m)) != len(m):
+        raise ConfigError(f"{where}.matrix: expected a list of different names or a table of name = \"image\"")
+    if not 1 <= len(m) <= MAX_VARIANTS:
+        raise ConfigError(f"{where}.matrix: expected 1 to {MAX_VARIANTS} variants")
+    out = []
+    for v in m:
+        if not VARIANT_RE.fullmatch(v):
+            raise ConfigError(f"{where}.matrix: names are lower-case letters, digits, - and _ (max 16), got {v!r}")
+        t = {k: x for k, x in table.items() if k != "matrix"}
+        if isinstance(m, dict):
+            t["image"] = m[v]
+        if isinstance(t.get("commands"), list):
+            t["commands"] = [c.replace("{matrix}", v) if isinstance(c, str) else
+                             {**c, "run": c["run"].replace("{matrix}", v)} if isinstance(c, dict) and isinstance(c.get("run"), str) else c
+                             for c in t["commands"]]
+        out.append((f"{name}-{v}", t))
+    return out
+
+
 def read_host_jobfile(path, host: Host) -> JobSet:
     """The job file the owner keeps on this machine for a repository that has none. Statuses are public in public
     repositories, so messages name the file without its folder."""
@@ -235,6 +268,21 @@ def read_host_jobfile(path, host: Host) -> JobSet:
     js = parse_jobfile(text, host)
     js.source = "host"
     return js
+
+
+def _job(name, group, t, where, host: Host) -> JobSpec:
+    image, workdir, timeout, memory, cpus = _common(t, where, host)
+    schedule = want(t, "schedule", str, "", where) or None
+    if "schedule" in t and not (schedule and SCHEDULE_RE.fullmatch(schedule)):
+        raise ConfigError(f"{where}.schedule: expected 'daily HH:MM' or a day such as 'mon HH:MM'")
+    only_scheduled = want(t, "only_scheduled", bool, False, where)
+    if only_scheduled and not schedule:
+        raise ConfigError(f"{where}.only_scheduled: needs a schedule")
+    return JobSpec(name=name, image=image, steps=_steps(t, where, "none"), workdir=workdir,
+                   paths=_globs(t.get("paths", []), where + ".paths"),
+                   paths_ignore=_globs(t.get("paths_ignore", []), where + ".paths_ignore"),
+                   timeout=timeout, memory=memory, cpus=cpus, label=name, schedule=schedule,
+                   only_scheduled=only_scheduled, group=group)
 
 
 def parse_jobfile(text: str, host: Host) -> JobSet:
@@ -249,25 +297,19 @@ def parse_jobfile(text: str, host: Host) -> JobSet:
     if not isinstance(jobs_raw, dict):
         raise ConfigError(f"{JOBFILE}: use [job.<name>] tables")
     jobs = []
-    for name, t in jobs_raw.items():
-        where = f"[job.{name}]"
-        if not JOB_NAME_RE.fullmatch(name):
+    for group, table in jobs_raw.items():
+        where = f"[job.{group}]"
+        if not JOB_NAME_RE.fullmatch(group):
             raise ConfigError(f"{where}: job names are lower-case letters, digits, - and _ (max 32)")
-        if name == "release":
+        if group == "release":
             raise ConfigError(f"{where}: 'release' is reserved for the [release] table")
-        check_keys(t, JOB_KEYS, where)
-        image, workdir, timeout, memory, cpus = _common(t, where, host)
-        schedule = want(t, "schedule", str, "", where) or None
-        if "schedule" in t and not (schedule and SCHEDULE_RE.fullmatch(schedule)):
-            raise ConfigError(f"{where}.schedule: expected 'daily HH:MM' or a day such as 'mon HH:MM'")
-        only_scheduled = want(t, "only_scheduled", bool, False, where)
-        if only_scheduled and not schedule:
-            raise ConfigError(f"{where}.only_scheduled: needs a schedule")
-        jobs.append(JobSpec(name=name, image=image, steps=_steps(t, where, "none"), workdir=workdir,
-                            paths=_globs(t.get("paths", []), where + ".paths"),
-                            paths_ignore=_globs(t.get("paths_ignore", []), where + ".paths_ignore"),
-                            timeout=timeout, memory=memory, cpus=cpus, label=name,
-                            schedule=schedule, only_scheduled=only_scheduled))
+        check_keys(table, JOB_KEYS, where)
+        for name, t in _variants(group, table, where):
+            if not JOB_NAME_RE.fullmatch(name):
+                raise ConfigError(f"{where}.matrix: {name!r} is longer than 32 characters")
+            if any(j.name == name for j in jobs) or (name != group and name in jobs_raw):
+                raise ConfigError(f"{where}: two jobs are called {name!r}")
+            jobs.append(_job(name, group, t, where, host))
     release = None
     if "release" in raw:
         t, where = raw["release"], "[release]"

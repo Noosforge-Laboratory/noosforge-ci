@@ -10,6 +10,7 @@ All notable changes to noosforge-ci are documented here. The format follows [Kee
 - Ready-made job files for the Noosforge repositories in `config/jobs/`.
 - Messages on Telegram or a webhook (plain JSON, Discord, Slack) when a check turns red and when it is green again. Off by default; `notify-test` sends a test.
 - `schedule` for a job: run it every day or on one day of the week, also when nothing changed.
+- `matrix` for a job: the same commands with several images or names, for example two Python versions.
 
 ## [0.1.0] - 2026-12-29
 

@@ -104,7 +104,7 @@ def build_parser():
     p = add("check", "check one commit (sha, PR number or 'main') of a repo, even if already checked", dry=True)
     p.add_argument("repo"); p.add_argument("target")
     p.add_argument("--full", action="store_true", help="run even when only ignored paths changed")
-    p.add_argument("--only", help="run just one job (its name, or 'release')")
+    p.add_argument("--only", help="run just one job (its name, all variants of a matrix by the job's name, or 'release')")
     p = add("release-check", "build the default branch and write a deploy PLAN (never deploys)", dry=True)
     p.add_argument("repo"); p.add_argument("--base", help="commit the plan is relative to (default: the last release-checked one)")
     add("check-config", "validate the host config and exit")
