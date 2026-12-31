@@ -105,6 +105,7 @@ class RepoCfg:
     default_branch: str = "main"
     enabled: bool = True
     job_file: Path | None = None     # job file on this machine, used when the repo has no .noosforge-ci.toml
+    reuse_hours: int = 24            # a pass counts this long for another commit with the same files; 0: always run again
     fetch_url: str | None = None     # tests only
 
     @property
@@ -307,7 +308,7 @@ def parse_config(text: str, *, base: Host | None = None) -> Host:
     for i, r in enumerate(repos):
         where = f"[[repo]] #{i + 1}"
         check_keys(r, {"name", "context_prefix", "profile", "comment", "allow_authors", "default_branch", "enabled",
-                       "job_file"}, where)
+                       "job_file", "reuse_hours"}, where)
         name = want(r, "name", str, "", where)
         if not REPO_RE.fullmatch(name):
             raise ConfigError(f"{where}.name: expected owner/repo, got {name!r}")
@@ -323,6 +324,9 @@ def parse_config(text: str, *, base: Host | None = None) -> Host:
         branch = want(r, "default_branch", str, "main", where)
         if not BRANCH_RE.fullmatch(branch) or ".." in branch:
             raise ConfigError(f"{where}.default_branch: bad value {branch!r}")
+        reuse_hours = want(r, "reuse_hours", int, 24, where)
+        if not 0 <= reuse_hours <= 168:
+            raise ConfigError(f"{where}.reuse_hours: expected 0 (off) to 168")
         job_file = None
         if "job_file" in r:
             job_file = expand(want(r, "job_file", str, "", where))
@@ -334,7 +338,8 @@ def parse_config(text: str, *, base: Host | None = None) -> Host:
             name=name, context_prefix=prefix, profile=profile,
             comment=want(r, "comment", bool, False, where),
             allow_authors=want_strlist(r, "allow_authors", ("dependabot[bot]",), where),
-            default_branch=branch, enabled=want(r, "enabled", bool, True, where), job_file=job_file))
+            default_branch=branch, enabled=want(r, "enabled", bool, True, where), job_file=job_file,
+            reuse_hours=reuse_hours))
     for bad in FORBIDDEN_DIRS:
         if inside(h.data_dir, bad) or inside(bad, h.data_dir):
             raise ConfigError(f"data_dir must not overlap {bad} (that belongs to the old noospire local-ci bot)")

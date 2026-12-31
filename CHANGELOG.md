@@ -5,6 +5,7 @@ All notable changes to noosforge-ci are documented here. The format follows [Kee
 ## [Unreleased]
 
 ### Added
+- A pass is used again for another commit with exactly the same files, for example on the default branch after a merge. `reuse_hours` per repo, `0` turns it off.
 - `job_file` in the host config: checks for a repository that has no `.noosforge-ci.toml` of its own.
 - Ready-made job files for the Noosforge repositories in `config/jobs/`.
 

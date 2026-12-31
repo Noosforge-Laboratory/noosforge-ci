@@ -6,11 +6,12 @@ import contextlib
 import fcntl
 import json
 import os
+import time
 from pathlib import Path
 
 from .util import now, proc_start
 
-DEFAULTS = {"checked": {}, "attempts": {}, "running": {}, "queued": [], "checkruns": {}, "comments": {}, "last_release": {}, "last_main": ""}
+DEFAULTS = {"checked": {}, "attempts": {}, "running": {}, "queued": [], "checkruns": {}, "comments": {}, "last_release": {}, "last_main": "", "passed": {}}
 
 
 def _fresh():
@@ -58,6 +59,14 @@ class State:
                 self.data["last_main"] = sha           # the base for the next main range (docs-only decisions)
             for k in [k for k in self.data["checkruns"] if k.startswith(sha + "|")]:
                 self.data["checkruns"].pop(k, None)
+
+    def remember_pass(self, key, sha, desc, keep):
+        """A job that passed, under the key of everything that decides its result (see RepoBot.pass_key). `keep`: seconds."""
+        with self.txn():
+            t = time.time()
+            old = self.data["passed"]
+            self.data["passed"] = {k: v for k, v in old.items() if isinstance(v, dict) and 0 <= t - v.get("t", 0) <= keep}
+            self.data["passed"][key] = {"sha": sha, "t": t, "desc": desc}
 
     def set_queue(self, items):
         with self.txn():

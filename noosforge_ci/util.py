@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import contextlib
+import functools
+import hashlib
 import os
 import re
 import shutil
@@ -23,6 +25,20 @@ def sh(cmd, *, cwd=None, env=None, timeout=None, check=True, input=None):
     return r
 
 def now(): return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def ago(seconds) -> str:
+    m = int(seconds // 60)
+    return f"{m // 60}h {m % 60}min" if m >= 60 else f"{m}min" if m else "less than 1min"
+
+
+@functools.cache
+def code_id() -> str:
+    """The id of the bot's own code: another version may run a job in another way."""
+    here, h = Path(__file__).resolve().parent, hashlib.sha256()
+    for f in sorted(p for p in here.rglob("*") if p.is_file() and "__pycache__" not in p.parts):
+        h.update(f"{f.relative_to(here)}\0{f.stat().st_size}\0".encode() + f.read_bytes())
+    return h.hexdigest()
 
 
 def is_regular_inside(path: Path, root: Path) -> bool:
