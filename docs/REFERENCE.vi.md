@@ -62,7 +62,7 @@ khóa lạ là lỗi):
 | `[egress]` | `hosts`, `image`, `bridge_probe`, `probe_image`, `allow_unpinned_images` |
 | `[github_app]` | tùy chọn, xem bên dưới |
 | `[notify]` | tùy chọn: `telegram_token_file`, `telegram_chat`, `webhook_url_file`, `webhook_format` (`json`/`discord`/`slack`), `pull_requests` (mặc định `false`), xem [Báo tin](#báo-tin) |
-| `[[repo]]` | `name`, `context_prefix`, `profile` (`none`/`noospire`), `job_file`, `comment` (mặc định `false`), `allow_authors`, `default_branch`, `enabled` |
+| `[[repo]]` | `name`, `context_prefix`, `profile` (`none`/`noospire`), `job_file`, `comment` (mặc định `false`), `allow_authors`, `default_branch`, `enabled`, `reuse_hours` (mặc định `24`) |
 
 Mỗi repo có thư mục dữ liệu `repos/<owner>__<repo>/{mirror.git,work/,logs/,plans/,state.json}`.
 Tên status là `<context_prefix>/<job>` (`local-ci/dash` cho noospire, `noosforge-ci/test` cho repo này).
@@ -100,6 +100,18 @@ Nếu đầu vào bắt buộc của profile (ví dụ `runner/requirements.txt`
 Repo **không có** `.noosforge-ci.toml` sẽ dùng `job_file` ghi trong cấu hình: một file cùng định dạng, đặt trên máy này
 (có sẵn ở [config/jobs](../config/jobs)). File nằm trong repo luôn được ưu tiên. Nếu không có cả hai, bot dùng profile có sẵn (`profile = "noospire"`), hoặc không có job nào
 (`profile = "none"`: không đăng gì).
+
+### Không kiểm hai lần cùng một bộ file
+
+Sau khi merge, nhánh mặc định thường có đúng bộ file mà PR vừa được kiểm. Khi đó bot dùng lại kết quả của PR:
+`same files as 1a2b3c4d, checked 12min ago: all 5 steps passed in 1522s`. Bot xét riêng từng job, và chỉ dùng lại khi
+
+- cây git giống hệt, tức là không khác một file nào;
+- job, giới hạn của máy chủ và mã của chính bot đều như cũ;
+- job đó đã **đạt**, cách đây không quá `reuse_hours` giờ (mặc định 24, tối đa 168). Lượt hỏng luôn được kiểm lại.
+
+Kế hoạch release gắn với từng commit nên luôn được dựng lại. Lệnh `noosforge-ci check` luôn chạy thật. Đặt `reuse_hours = 0` cho repo có
+job phụ thuộc vào thứ khác ngoài file, ví dụ lịch sử git hoặc một dịch vụ bên ngoài.
 
 ### Profile `noospire`
 

@@ -62,6 +62,10 @@ class Source:
     def has(self, sha):
         return self.git("cat-file", "-e", f"{sha}^{{commit}}", check=False).returncode == 0
 
+    def tree(self, sha):
+        """The id of the files of a commit: two commits with the same files have the same tree."""
+        return self.git("rev-parse", "--verify", f"{sha}^{{tree}}").stdout.strip()
+
     def has_ref(self, ref):
         return self.git("rev-parse", "-q", "--verify", ref, check=False).returncode == 0
 
