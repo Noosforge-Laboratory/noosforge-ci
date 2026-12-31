@@ -31,6 +31,8 @@ HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-
 MEM_RE = re.compile(r"(\d{1,6})([mMgG])")
 BRANCH_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,100}")
 
+CHAT_RE = re.compile(r"-?\d{1,20}|@[A-Za-z0-9_]{4,64}")
+
 
 class ConfigError(ValueError):
     pass
@@ -93,6 +95,20 @@ class AppCfg:
 
     def __repr__(self):              # never show the path in logs
         return f"AppCfg(app_id={self.app_id}, private_key_file=<configured>)"
+
+
+@dataclass
+class NotifyCfg:
+    """Where to say that a check turned red or is green again. Only file paths are held here, never the secrets."""
+    telegram_token_file: Path | None = None
+    telegram_chat: str = ""
+    webhook_url_file: Path | None = None
+    webhook_format: str = "json"     # json | discord | slack
+    pull_requests: bool = False      # also tell about PRs, not only the default branch
+    post: object = None              # set by parse_config; tests put a fake here
+
+    def __repr__(self):
+        return "NotifyCfg(<configured>)"
 
 
 @dataclass
@@ -165,6 +181,7 @@ class Host:
     probe_image: str = "node@sha256:94e2ee3f505eff24c7ce2b866a6df9285f9652c42c9beefd1070ec3effc13e1f"   # needs bash
     git_helper: str = "!gh auth git-credential"
     app: AppCfg | None = None
+    notify: NotifyCfg | None = None
     # test hooks
     inodes_free: object = None
     disk_free: object = None
@@ -216,12 +233,35 @@ class Host:
         raise ConfigError(f"repo {name!r} is not in the config")
 
 
+def parse_notify(n) -> NotifyCfg:
+    from .notify import post_json                # notify imports this module
+    where = "[notify]"
+    check_keys(n, {"telegram_token_file", "telegram_chat", "webhook_url_file", "webhook_format", "pull_requests"}, where)
+    files = {}
+    for key in ("telegram_token_file", "webhook_url_file"):
+        files[key] = expand(want(n, key, str, "", where)) if key in n else None
+        if files[key] and not files[key].is_absolute():
+            raise ConfigError(f"{where}.{key}: expected an absolute path or one that starts with ~/")
+    chat = want(n, "telegram_chat", str, "", where)
+    if chat and not CHAT_RE.fullmatch(chat):
+        raise ConfigError(f"{where}.telegram_chat: expected a chat number in quotes or @channelname")
+    if bool(files["telegram_token_file"]) != bool(chat):
+        raise ConfigError(f"{where}: telegram_token_file and telegram_chat go together")
+    if not any(files.values()):
+        raise ConfigError(f"{where}: set telegram_token_file with telegram_chat, or webhook_url_file")
+    form = want(n, "webhook_format", str, "json", where)
+    if form not in ("json", "discord", "slack"):
+        raise ConfigError(f"{where}.webhook_format: must be 'json', 'discord' or 'slack'")
+    return NotifyCfg(files["telegram_token_file"], chat, files["webhook_url_file"], form,
+                     want(n, "pull_requests", bool, False, where), post_json)
+
+
 def parse_config(text: str, *, base: Host | None = None) -> Host:
     try:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError as e:
         raise ConfigError(f"config is not valid TOML: {e}")
-    check_keys(raw, {"bot", "limits", "gates", "egress", "serve", "github_app", "repo"}, "config")
+    check_keys(raw, {"bot", "limits", "gates", "egress", "serve", "github_app", "notify", "repo"}, "config")
     h = base or Host()
 
     b = raw.get("bot", {})
@@ -299,6 +339,9 @@ def parse_config(text: str, *, base: Host | None = None) -> Host:
             raise ConfigError("[github_app].api_url: must be https")
         h.app = AppCfg(want(a, "app_id", int, 0, "[github_app]", lo=1),
                        expand(want(a, "private_key_file", str, "", "[github_app]")), api.rstrip("/"))
+
+    if "notify" in raw:
+        h.notify = parse_notify(raw["notify"])
 
     repos = raw.get("repo", [])
     if not isinstance(repos, list):

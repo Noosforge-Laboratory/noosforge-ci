@@ -61,6 +61,7 @@ khóa lạ là lỗi):
 | `[gates]` | `lock_file`, `lock_wait`, `mem_need_mb`, `mem_wait_max`, `min_free_gb`, `kill_free_gb`, `min_free_inodes`, `kill_free_inodes` |
 | `[egress]` | `hosts`, `image`, `bridge_probe`, `probe_image`, `allow_unpinned_images` |
 | `[github_app]` | tùy chọn, xem bên dưới |
+| `[notify]` | tùy chọn: `telegram_token_file`, `telegram_chat`, `webhook_url_file`, `webhook_format` (`json`/`discord`/`slack`), `pull_requests` (mặc định `false`), xem [Báo tin](#báo-tin) |
 | `[[repo]]` | `name`, `context_prefix`, `profile` (`none`/`noospire`), `job_file`, `comment` (mặc định `false`), `allow_authors`, `default_branch`, `enabled`, `reuse_hours` (mặc định `24`) |
 
 Mỗi repo có thư mục dữ liệu `repos/<owner>__<repo>/{mirror.git,work/,logs/,plans/,state.json}`.
@@ -150,6 +151,21 @@ từ chối ngay khi kiểm tra file. Deploy production vẫn là **làm tay và
 - **Comment tóm tắt** (`comment = true` theo repo, **mặc định tắt**): mỗi PR một comment, tạo một lần rồi sửa tại chỗ, có
   bảng gồm job, kết quả, thời gian, mã log. Không có @-mention, không có nội dung log. Bot chỉ sửa comment bắt đầu bằng
   dấu hiệu của bot *và* do chính tài khoản của bot viết.
+
+## Báo tin
+
+Khi có bảng `[notify]`, bot gửi một tin lúc nhánh mặc định chuyển sang đỏ và một tin lúc xanh lại, qua Telegram, webhook hoặc cả
+hai. Lần chạy không làm đổi màu thì không báo, lần xanh đầu tiên cũng vậy. `pull_requests = true` làm tương tự cho từng PR đang mở.
+
+- **Gửi những gì:** tên repo, nhánh hoặc số PR, commit, các kiểm tra lỗi kèm một dòng mô tả (đã che token, mỗi dòng tối đa 200 ký
+  tự) và địa chỉ GitHub của commit. Không bao giờ gửi log. Với repo riêng tư, phần chữ này vẫn rời khỏi máy bạn.
+- **Bí mật** nằm trong file riêng chỉ mình bạn đọc được (`chmod 600`, nếu không bot sẽ từ chối). Token Telegram và địa chỉ webhook
+  không bao giờ hiện trong log hay thông báo lỗi.
+- Địa chỉ webhook phải là https (http thường chỉ dùng được với chính máy này), và bot không đi theo chuyển hướng.
+- Tin chưa gửi được sẽ được thử lại ở lượt sau. Việc báo tin không bao giờ làm đổi kết quả kiểm tra.
+- `json` gửi `{text, repo, target, sha, state, failed: [{check, description}], url}`; `state` là `red` hoặc `green`.
+
+Đặt các file bí mật vào chỗ, chạy `noosforge-ci check-config`, rồi `noosforge-ci notify-test`, sau đó khởi động lại dịch vụ.
 
 ## Chế độ GitHub App (tùy chọn, tắt nếu chưa cấu hình)
 

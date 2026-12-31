@@ -49,6 +49,7 @@ A real screenshot of the status page, with results from Noosforge repositories.
 | **Job files** | Each repo keeps its checks in `.noosforge-ci.toml`. For a repo without one, the bot can use a file kept on its own machine; examples are in [config/jobs](config/jobs) |
 | **Sandbox** | Throw-away containers with a read-only root, no secrets and, by default, no network |
 | **Reporting** | Commit statuses, or GitHub App check runs if you turn them on |
+| **Messages** | Telegram or a webhook (Discord, Slack, JSON) when a check turns red and when it is green again; off by default |
 | **Status page** | Queue, running jobs, results and logs; read only |
 | **`release-check`** | Builds the default branch and writes a deploy plan. It **never deploys anything** |
 
@@ -112,6 +113,7 @@ noosforge-ci status                                                     # recent
 noosforge-ci check OWNER/REPO <sha|PR#|main> [--full] [--only JOB] [--dry-run]
 noosforge-ci release-check OWNER/REPO [--base SHA] [--dry-run]          # build main and write a deploy plan
 noosforge-ci check-config                                               # validate the config, change nothing
+noosforge-ci notify-test                                                # send one test message to every configured channel
 noosforge-ci selftest-net                                               # prove the sandbox network rules (takes the heavy lock)
 ```
 
