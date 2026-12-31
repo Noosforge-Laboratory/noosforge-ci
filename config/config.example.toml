@@ -59,6 +59,7 @@ profile = "noospire"                             # built-in jobs while the repo 
 comment = false                                  # optional single PR summary comment (default off)
 # allow_authors = ["dependabot[bot]"]            # besides owners/members/collaborators with write access
 # default_branch = "main"
+# reuse_hours = 24                               # a pass counts this long for another commit with the same files; 0 = off
 # job_file = "~/.config/noosforge-ci/jobs/NAME.toml"   # for a repo without .noosforge-ci.toml; examples in config/jobs/
 
 [[repo]]
