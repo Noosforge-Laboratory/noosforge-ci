@@ -86,11 +86,18 @@ network = "none"                         # mặc định cho các lệnh: "none"
 timeout = 1200                           # giây cho mỗi bước; tối đa bằng [limits].step_timeout của máy chủ
 memory = "2g"                            # tối đa bằng [limits].memory của máy chủ
 cpus = "2"                               # tối đa bằng [limits].cpus của máy chủ
+schedule = "daily 03:00"                 # tùy chọn: chạy thêm vào giờ này; "mon 03:00" là mỗi thứ Hai
+only_scheduled = true                    # tùy chọn: chỉ chạy lúc đó, không chạy cho commit và PR
 ```
 
 File được kiểm tra rất chặt: khóa lạ, tên sai, image không ghim, giới hạn vượt mức máy chủ, đường dẫn tuyệt đối hoặc có `..`
 đều là lỗi. File sai trên nhánh mặc định cho status `<prefix>/config` ở mức `error` kèm lý do (không bao giờ im lặng cho qua).
 Glob: `*` không vượt qua `/`, `**` thì có; vì vậy `*.md` chỉ khớp file ở thư mục gốc.
+
+**Chạy theo lịch.** Job có `schedule` cũng chạy trên commit mới nhất của nhánh mặc định vào giờ đó (giờ của máy chạy bot), dù
+không có gì đổi. Nó bắt đầu ở lượt đầu tiên sau giờ hẹn và chờ khóa, chờ RAM như mọi job. Nếu lúc đó máy tắt, bot chạy bù một lần.
+Job bot mới thấy lần đầu thì chờ đến giờ kế tiếp. Kết quả ghi lên chính commit đó, và [tin báo](#báo-tin) nêu tên job.
+Muốn chạy ngay: `check OWNER/REPO main --only JOB`.
 
 Trên nhánh mặc định, các file đã đổi là của mọi commit kể từ commit main cuối cùng bot đã kiểm tra đầy đủ (khi nó là tổ tiên của head;
 nếu không thì chỉ commit head), nên một commit head chỉ sửa docs không thể che một commit code chưa được kiểm tra trước đó.

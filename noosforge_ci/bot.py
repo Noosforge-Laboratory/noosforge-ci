@@ -4,6 +4,7 @@ heavy lock, and report. It never comments, pushes, merges or deploys; the only G
 from __future__ import annotations
 
 import contextlib
+import datetime
 import fcntl
 import functools
 import hashlib
@@ -20,7 +21,7 @@ from pathlib import Path
 from .config import ConfigError, Host, RepoCfg
 from .github import GitHub, StatusReporter, AppReporter, AppAuth, Unknown, trusted, summary_body
 from . import notify
-from .jobfile import JOBFILE, JobSet, parse_jobfile, read_host_jobfile, skip_by_paths, job_selected, change_note
+from .jobfile import JOBFILE, JobSet, parse_jobfile, read_host_jobfile, skip_by_paths, job_selected, change_note, last_slot
 from .profiles import profile as builtin_profile
 from .release import build_plan, list_artifacts, plan_status, write_plan
 from .runner import JobCtx, run_job, spec_of_release
@@ -143,6 +144,12 @@ class RepoBot:
     def verdict(self, sha, kind, results, only=None):
         """Remember red or green for this branch or PR and tell the channels. A run of one job says nothing about the rest."""
         cfg = self.host.notify
+        if kind == "schedule" and cfg and not self.dry:         # each scheduled job is told on its own
+            for name in only or ():
+                c = self.ctx(name)
+                if c in results:
+                    self.state.set_map("verdicts", f"schedule:{name}", notify.verdict_of(sha, {c: results[c]}))
+            return self.tell()
         if self.dry or not cfg or only or not results or not (kind == "main" or (kind.startswith("pr-") and cfg.pull_requests)):
             return
         target = self.repo.default_branch if kind == "main" else kind
@@ -191,7 +198,7 @@ class RepoBot:
         A PR must still be open, at the same head, from the same repository, by an author still trusted. The default branch must
         still point at the same commit: when it moved (a merge during the wait) the newer head is queued by the next poll, so an
         outdated default-branch job never holds the heavy lock. An unknown answer defers the job; nothing is posted either way."""
-        if kind == "main":
+        if kind in ("main", "schedule"):
             try:
                 head = (self.gh.branch_head() or "").strip()
             except Exception as e:      # any failed lookup is "unknown", never a reason to run
@@ -227,7 +234,7 @@ class RepoBot:
     def discover(self):
         """[(sha, kind)] of unchecked heads: open PRs of this repo by trusted authors, and the default branch."""
         prs = self.gh.open_prs()
-        main = self.gh.branch_head()
+        main = self.main_head = self.gh.branch_head()
         if not self.dry:
             self.state.drop_closed({f"pr-{pr['number']}" for pr in prs})
         found, seen = [], set()
@@ -343,16 +350,16 @@ class RepoBot:
             files = self.src.changed_files(sha, kind, last_main=self.state.data.get("last_main") or None)
             log(f"changed files: {len(files)}")
             do_release = bool(js.release) and kind == "main"
-            contexts = [self.ctx(j.name) for j in js.jobs] + ([self.ctx("release")] if do_release else [])
+            # `only` is one name (check --only) or the names that are due (a scheduled run)
+            chosen = [j for j in js.jobs if (j.name in ((only,) if isinstance(only, str) else only) if only else not j.only_scheduled)]
+            contexts = [self.ctx(j.name) for j in chosen] + ([self.ctx("release")] if do_release else [])
             # static skips (no container needed)
             results, todo = {}, []
-            note = change_note(files, kind, js.notes)
+            note = change_note(files, "main" if kind == "schedule" else kind, js.notes)
             noted = lambda d: f"{trim(d, 140 - len(note))} {note.strip()}" if note else d
             docs_only = skip_by_paths(files, js.paths_ignore) and not full
-            for j in js.jobs:
+            for j in chosen:
                 c = self.ctx(j.name)
-                if only and j.name != only:
-                    continue
                 if docs_only:
                     results[c] = ("success", DOCS_TEXT)
                 elif not full and not job_selected(files, j):
@@ -444,7 +451,8 @@ class RepoBot:
                 if not self.dry:
                     results = {c: ("error", msg) for c in contexts or [self.ctx("ci")]}
                     self.state.record(sha, kind, results)
-                    self.verdict(sha, kind, results)
+                    self.verdict(sha, kind, results, only if kind == "schedule" else None)
+                    return results
             return None
         finally:
             self.sandbox = None
@@ -515,6 +523,8 @@ class RepoBot:
                 results = {c: ("error", "bot died during the job")}
                 self.state.record(sha, kind, results)
                 self.verdict(sha, kind, results)
+                if kind == "schedule":           # which jobs were due is not known any more: none of them runs again before its next time
+                    self.state.set_map("scheduled", "*", time.time())
 
     def run_once(self):
         self.prune_logs()
@@ -532,7 +542,34 @@ class RepoBot:
                 self.out(f"job {sha[:8]}: unexpected error: {type(e).__name__}: {e}")
         if not self.dry:
             self.state.set_queue([])
+            self.run_scheduled()
         return len(todo)
+
+    def run_scheduled(self):
+        """Run the jobs whose time has come on the default branch, even though that commit was checked before. A time that
+        passed while the machine was off is made up for once. A job seen for the first time waits for its next time."""
+        sha = self.main_head
+        if not self.state.done(sha) or not self.src.has_ref(BASE_REF):
+            return                               # the commit's own check comes first
+        try:
+            js = self.jobset()
+        except ConfigError:
+            return                               # already reported on the default branch
+        jobs = {j.name: j for j in js.jobs if j.schedule} if js else {}
+        last = self.state.data["scheduled"]
+        for name in [n for n in last if n != "*" and n not in jobs]:
+            self.state.set_map("scheduled", name, None)
+        for name in [n for n in jobs if n not in last]:
+            self.state.set_map("scheduled", name, time.time())
+        last = self.state.data["scheduled"]
+        due = tuple(n for n, j in jobs.items() if last_slot(j.schedule, datetime.datetime.now()) > max(last[n], last.get("*", 0)))
+        if not due:
+            return
+        started = time.time()
+        self.out(f"{self.repo.name}: scheduled: {', '.join(due)}")
+        if self.run_job(sha, "schedule", full=True, only=due) is not None:      # None: deferred or to be retried
+            for name in due:
+                self.state.set_map("scheduled", name, started)
 
     def check(self, target, full=False, only=None, base=None):
         sha, kind = self.resolve_target(target)

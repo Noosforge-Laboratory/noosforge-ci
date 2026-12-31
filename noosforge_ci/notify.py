@@ -89,7 +89,7 @@ def channels(cfg):
 def make_event(repo, target, verdict):
     """The words of one message. Descriptions come from job output, so they are redacted and cut."""
     red = verdict["state"] == "red"
-    where = f"PR #{target[3:]}" if target.startswith("pr-") else target
+    where = f"PR #{target[3:]}" if target.startswith("pr-") else f"scheduled job {target[9:]}" if target.startswith("schedule:") else target
     url = f"https://github.com/{repo}/commit/{verdict['sha']}"
     lines = [f"{'❌' if red else '✅'} {repo} · {where}: {'red' if red else 'green again'} ({verdict['sha'][:8]})"]
     failed = [{"check": c, "description": trim(redact(d), 200)} for c, d in verdict["failed"]]

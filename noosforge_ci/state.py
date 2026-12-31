@@ -12,7 +12,7 @@ from pathlib import Path
 from .util import now, proc_start
 
 DEFAULTS = {"checked": {}, "attempts": {}, "running": {}, "queued": [], "checkruns": {}, "comments": {}, "last_release": {}, "last_main": "",
-            "verdicts": {}, "told": {}, "passed": {}}
+            "verdicts": {}, "told": {}, "scheduled": {}, "passed": {}}
 
 
 def _fresh():
@@ -54,7 +54,11 @@ class State:
 
     def record(self, sha, kind, results, extra=None):
         with self.txn():
-            self.data["checked"][sha] = {"kind": kind, "at": now(), "results": results, **(extra or {})}
+            old = self.data["checked"].get(sha)
+            if kind == "schedule" and old:             # a scheduled run adds to what the commit's own check found
+                self.data["checked"][sha] = {**old, "at": now(), "results": {**old["results"], **results}}
+            else:
+                self.data["checked"][sha] = {"kind": kind, "at": now(), "results": results, **(extra or {})}
             self.data["attempts"].pop(sha, None)
             if kind == "main" and results and not any(r[0] == "error" for r in results.values()):
                 self.data["last_main"] = sha           # the base for the next main range (docs-only decisions)

@@ -47,6 +47,7 @@
 |---|---|
 | **Nhiều repo** | Theo dõi PR đang mở và nhánh mặc định của từng repo đã cấu hình |
 | **File job** | Mỗi repo ghi các bước kiểm tra trong `.noosforge-ci.toml`. Repo chưa có file này thì bot dùng file đặt trên máy của nó; ví dụ ở [config/jobs](config/jobs) |
+| **Chạy theo lịch** | Một job có thể chạy thêm mỗi ngày hoặc mỗi tuần vào giờ đã định, ví dụ để phát hiện thư viện mới làm hỏng |
 | **Sandbox** | Container dùng một lần, root chỉ đọc, không có bí mật, mặc định không có mạng |
 | **Báo kết quả** | Commit status, hoặc check run của GitHub App nếu bạn bật |
 | **Báo tin** | Telegram hoặc webhook (Discord, Slack, JSON) khi kiểm tra chuyển sang đỏ và khi xanh lại; mặc định tắt |
