@@ -65,7 +65,7 @@ unknown keys are errors):
 | `[egress]` | `hosts`, `image`, `bridge_probe`, `probe_image`, `allow_unpinned_images` |
 | `[github_app]` | optional, see below |
 | `[notify]` | optional: `telegram_token_file`, `telegram_chat`, `webhook_url_file`, `webhook_format` (`json`/`discord`/`slack`), `pull_requests` (default `false`), see [Messages](#messages) |
-| `[[repo]]` | `name`, `context_prefix`, `profile` (`none`/`noospire`), `job_file`, `comment` (default `false`), `allow_authors`, `default_branch`, `enabled` |
+| `[[repo]]` | `name`, `context_prefix`, `profile` (`none`/`noospire`), `job_file`, `comment` (default `false`), `allow_authors`, `default_branch`, `enabled`, `reuse_hours` (default `24`) |
 
 Per repo, the data directory holds `repos/<owner>__<repo>/{mirror.git,work/,logs/,plans/,state.json}`.
 Status contexts are `<context_prefix>/<job>` (`local-ci/dash` for noospire, `noosforge-ci/test` for this repo).
@@ -110,6 +110,18 @@ fails with `required file missing: <path>` instead of reporting a skipped succes
 A repo with **no** `.noosforge-ci.toml` uses the `job_file` named in the config, a file in the same format kept on this machine
 (ready-made ones: [config/jobs](../config/jobs)). A file in the repo always wins. Without either it falls back to the built-in profile named in the config (`profile = "noospire"`), or
 has no jobs (`profile = "none"`: nothing is posted).
+
+### The same files are not checked twice
+
+After a merge, the default branch often has exactly the files that the PR was just checked with. The bot then uses the PR's result
+again: `same files as 1a2b3c4d, checked 12min ago: all 5 steps passed in 1522s`. It does so per job, and only when
+
+- the git tree is identical, so not one file differs;
+- the job, the host's limits and the bot's own code are the same;
+- the job **passed**, at most `reuse_hours` ago (default 24, at most 168). A failure is always checked again.
+
+The release plan is about the commit and is always built. `noosforge-ci check` always runs the jobs. Set `reuse_hours = 0` for a repo
+whose jobs look at something other than the files, such as the git history or a service outside.
 
 ### The `noospire` profile
 

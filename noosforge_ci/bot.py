@@ -7,12 +7,15 @@ import contextlib
 import datetime
 import fcntl
 import functools
+import hashlib
+import json
 import re
 import shutil
 import signal
 import tempfile
 import threading
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 from .config import ConfigError, Host, RepoCfg
@@ -26,7 +29,7 @@ from .sandbox import Deferred, InfraError, Sandbox
 from .source import Source, BASE_REF
 from .state import State
 from .redact import redact
-from .util import CappedLog, now, remove_tree, trim
+from .util import CappedLog, ago, code_id, now, remove_tree, trim
 
 MAX_ATTEMPTS = 3
 out_line = functools.partial(print, flush=True)     # stdout is a pipe under systemd: without flush the journal stays empty
@@ -293,7 +296,27 @@ class RepoBot:
             raise ConfigError(f"{JOBFILE} on {self.repo.default_branch} is not a regular file: {e}")
         return parse_jobfile(text, self.host)
 
-    def run_job(self, sha, kind, full=False, only=None, base=None):
+    def pass_key(self, sha, job):
+        """The id of everything that the bot knows to decide a result: the files, the job, its limits and the bot's own code.
+        None: the result also depends on something else, so it is never used again."""
+        if job.if_exists and not self.src.exists(sha, job.if_exists):
+            return None                 # looks at the default branch too, and takes no time anyway
+        h = self.host
+        parts = [self.src.tree(sha), asdict(job), h.memory, h.cpus, h.pids, h.step_timeout, h.job_timeout, h.egress_hosts,
+                 h.egress_image, code_id()]
+        return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
+
+    def earlier_pass(self, sha, job):
+        """After a merge the default branch often has exactly the files that the PR was checked with. Only a pass counts, and only
+        for reuse_hours: a job may install packages or look at the clock."""
+        key = self.pass_key(sha, job) if self.repo.reuse_hours else None
+        old = self.state.data["passed"].get(key) if key else None
+        age = time.time() - old["t"] if old else -1
+        if not 0 <= age <= self.repo.reuse_hours * 3600:
+            return None
+        return f"same files as {old['sha'][:8]}, checked {ago(age)} ago: {old['desc']}"
+
+    def run_job(self, sha, kind, full=False, only=None, base=None, again=False):
         host, repo = self.host, self.repo
         host.paths(repo).log_dir.mkdir(parents=True, exist_ok=True)
         logf = CappedLog(self.paths.log_dir / f"{sha}.log")
@@ -332,6 +355,8 @@ class RepoBot:
             contexts = [self.ctx(j.name) for j in chosen] + ([self.ctx("release")] if do_release else [])
             # static skips (no container needed)
             results, todo = {}, []
+            note = change_note(files, "main" if kind == "schedule" else kind, js.notes)
+            noted = lambda d: f"{trim(d, 140 - len(note))} {note.strip()}" if note else d
             docs_only = skip_by_paths(files, js.paths_ignore) and not full
             for j in chosen:
                 c = self.ctx(j.name)
@@ -341,6 +366,9 @@ class RepoBot:
                     results[c] = ("success", "no matching changes, checks skipped")
                 elif not full and skip_by_paths(files, j.paths_ignore):
                     results[c] = ("success", "only ignored paths changed, checks skipped")
+                elif not (full or again) and (old := self.earlier_pass(sha, j)):
+                    log(f"{j.name}: not run, {old}")
+                    results[c] = ("success", noted(old))
                 else:
                     todo.append(j)
             rel_todo = False
@@ -358,7 +386,6 @@ class RepoBot:
                 self.after_results(kind, sha, results)
                 return results
             self.check_disk()
-            note = change_note(files, "main" if kind == "schedule" else kind, js.notes)
             lock = self.locks.acquire()
             log(f"lock acquired after {time.time() - t0:.0f}s")
             # Under the lock no other job of this bot is alive, so anything labelled noosforge-ci=1 is a leftover of a killed bot.
@@ -389,8 +416,9 @@ class RepoBot:
                     log(f"peak container memory sampled: {sb.peak:.0f} MiB")
                     secs = time.time() - t1
                     desc = f"{desc} in {secs:.0f}s"
-                    if note:
-                        desc = f"{trim(desc, 140 - len(note))} {note.strip()}"
+                    if state == "success" and not self.dry and self.repo.reuse_hours and (key := self.pass_key(sha, j)):
+                        self.state.remember_pass(key, sha, desc, self.repo.reuse_hours * 3600)
+                    desc = noted(desc)
                     c = self.ctx(j.name)
                     results[c] = (state, desc)
                     self.report(sha, c, state, desc, job=j.name, seconds=secs)
@@ -546,7 +574,7 @@ class RepoBot:
     def check(self, target, full=False, only=None, base=None):
         sha, kind = self.resolve_target(target)
         self.src.fetch([int(kind[3:])] if kind.startswith("pr-") else [])
-        return self.run_job(sha, kind, full=full, only=only, base=base)
+        return self.run_job(sha, kind, full=full, only=only, base=base, again=True)     # asked for by hand: always runs
 
     def prune_logs(self):
         cutoff = time.time() - self.host.log_days * 86400
